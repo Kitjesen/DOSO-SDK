@@ -41,19 +41,19 @@ Python 和 C++17 SDK 共享同一个 Rust 原生内核动态库（`doso_sdk_ffi`
 
 ```bash
 # Linux / macOS
-cargo build --manifest-path ffi/Cargo.toml --release
+cargo build --manifest-path bindings/ffi/Cargo.toml --release
 export DOSO_SDK_FFI_PATH="$(pwd)/target/release/libdoso_sdk_ffi.so"
 
 # Windows PowerShell
-cargo build --manifest-path ffi/Cargo.toml --release
+cargo build --manifest-path bindings/ffi/Cargo.toml --release
 $env:DOSO_SDK_FFI_PATH = "$PWD\target\release\doso_sdk_ffi.dll"
 ```
 
 ### 2.2 Python 路径配置
 
 ```bash
-# 将仓库下的 python 目录加入 PYTHONPATH（或 editable 安装）
-export PYTHONPATH="$(pwd)/python:${PYTHONPATH}"
+# 将仓库下的 bindings/python 目录加入 PYTHONPATH（或 editable 安装）
+export PYTHONPATH="$(pwd)/bindings/python:${PYTHONPATH}"
 ```
 
 ---
@@ -196,9 +196,10 @@ Thunder 轮足机器狗固定为 **16 轴**（前 12 轴腿部位置 PD，后 4 
 cargo build --manifest-path rl/doso-rl-runner/Cargo.toml --release
 
 # 运行（首次务必吊装悬空测试，--vx 0.0 原地踏步/站稳！）
+# 默认走原生 Zenoh (`zenoh://127.0.0.1:7447`)；如需回退 gRPC 传 `--endpoint http://<IP>:5052`
 export ONNXRUNTIME_DLL_PATH="/usr/local/lib/libonnxruntime.so"   # Windows 指向 onnxruntime.dll
 ./target/release/doso-rl-runner \
-  --endpoint http://192.168.66.64:5052 \
+  --endpoint zenoh://192.168.66.64:7447 \
   --deploy-yaml rl/doso-rl-runner/examples/thunder_16dof_deploy.yaml \
   --vx 0.0 --vy 0.0 --wz 0.0
 ```
@@ -323,7 +324,7 @@ python scripts/deploy_and_clean_robot.py
    ```
    在开发机用 Python 跑只读检查（`ping`、`capabilities()`、`control_status()`、`observations().motors()`、`telemetry(imu=True, joints=True)`），确认 `board_b_autonomy == False` 且 16 个电机均 `online == True`。
 2. **阶段 1 — L2 遥控验收（平地空旷区域，手持云卓遥控器待命）**：
-   先测 `enable_motors()` → `stand_up()` → `take_control()` 低速点动（`vx=0.15`）→ `hold()` → `stand_down()` → `disable_motors()`，并测试途中拨动云卓摇杆确认物理遥控器立即抢占成功。
+   先测 `enable_motors()` → `stand_up()` → `take_control()` 低速点动（`vx=0.15`）→ 归零松手（`send_velocity(0, 0, 0, deadman=False)` / `release()`）→ `stand_down()` → `disable_motors()`，并测试途中拨动云卓摇杆确认物理遥控器立即抢占成功。
 3. **阶段 2 — L1 强化学习验收（⚠️ 必须先吊装悬空！）**：
    - 将 `/etc/brainstem/brainstem.env` 中的 `THUNDER_EXTERNAL_ENABLED=false` 改为 `true`，执行 `sudo systemctl restart brainstem.service`；
    - 保持狗趴下且电机未使能，先用 `--vx 0.0` 在悬空状态下跑 `doso-rl-runner` 验证 16 轴转向与关节映射无误、按 `Ctrl+C` 能平稳切软阻尼并退回 `Brainstem`；

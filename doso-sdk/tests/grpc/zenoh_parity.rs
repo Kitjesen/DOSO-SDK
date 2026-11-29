@@ -95,6 +95,9 @@ impl rpc::voice_server::Voice for MockVoice {
         req: Request<rpc::VoiceChatRequest>,
     ) -> Result<Response<rpc::VoiceChatReply>, Status> {
         let text = req.into_inner().text;
+        if text == "__sleep_slow__" {
+            tokio::time::sleep(Duration::from_millis(2500)).await;
+        }
         Ok(Response::new(rpc::VoiceChatReply {
             reply_text: format!("zenoh-echo:{text}"),
             thread_id: "thread-z".into(),
@@ -146,8 +149,9 @@ impl ZenohFixture {
                 listen: vec![format!("tcp/127.0.0.1:{port}")],
                 prefix,
                 scouting_multicast: false,
-                shm_enabled: true,
+                shm_enabled: false,
                 api_key: Some("test-only-key".into()),
+                ..Default::default()
             },
             builder.routes(),
             broadcast,
@@ -628,4 +632,688 @@ async fn zenoh_reconnect_namespace_and_tls_validation() {
         DosoClient::with_config(bad_empty).await.err().unwrap().kind,
         ErrorKind::InvalidInput
     );
+
+    // Mixed plaintext + TLS comma-separated endpoints must be rejected when CA is configured
+    let mut bad_mixed = Config::zenoh("tcp/127.0.0.1:7447,tls/127.0.0.1:7448");
+    bad_mixed.tls_ca_certificate = Some(b"---CERT---".to_vec());
+    assert_eq!(
+        DosoClient::with_config(bad_mixed).await.err().unwrap().kind,
+        ErrorKind::InvalidInput
+    );
+
+    // Direct TLS locator overriding verify_name_on_connect=false must be rejected with CA
+    let mut bad_override = Config::zenoh("tls/127.0.0.1:7447#verify_name_on_connect=false");
+    bad_override.tls_ca_certificate = Some(b"---CERT---".to_vec());
+    assert_eq!(
+        DosoClient::with_config(bad_override)
+            .await
+            .err()
+            .unwrap()
+            .kind,
+        ErrorKind::InvalidInput
+    );
+
+    // TLS/QUIC peer scouting downgrade must be rejected
+    for bad_peer in ["zenoh+tls://peer", "zenoh+quic://peer"] {
+        assert_eq!(
+            DosoClient::connect(bad_peer).await.err().unwrap().kind,
+            ErrorKind::InvalidInput
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn zenoh_timeout_returns_deadline_exceeded_not_corrupted_unknown() {
+    let fixture = ZenohFixture::new(None, HashSet::new()).await;
+    let mut fast_cfg = Config::zenoh(&fixture.endpoint);
+    fast_cfg.api_key = Some("test-only-key".into());
+    fast_cfg.timeout = Duration::from_secs(1);
+    let fast_client = DosoClient::with_config(fast_cfg).await.unwrap();
+
+    let err = fast_client
+        .voice()
+        .chat("__sleep_slow__", None, false, Some("z-timeout"))
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Rpc(Code::DeadlineExceeded));
+    assert_eq!(err.code(), Code::DeadlineExceeded);
+    assert!(
+        !err.message.contains("imeout"),
+        "timeout error message must not be corrupted: {}",
+        err.message
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn zenoh_forwards_authorization_header_for_camera_rpcs() {
+    let fixture = ZenohFixture::new(None, HashSet::new()).await;
+
+    let cal = fixture
+        .client
+        .observations()
+        .camera_calibration(Some("viewer"))
+        .await
+        .unwrap();
+    assert_eq!(cal.width_px, 640);
+    assert_eq!(cal.height_px, 480);
+
+    let frame = fixture
+        .client
+        .observations()
+        .camera_frame(Some("viewer"))
+        .await
+        .unwrap();
+    assert_eq!(frame.jpeg, [1, 2, 3]);
+
+    let sample = fixture
+        .client
+        .observations()
+        .camera_sample(Some("viewer"))
+        .await
+        .unwrap();
+    assert_eq!(sample.frame.unwrap().jpeg, [1, 2, 3]);
+
+    let mut cam_stream = fixture
+        .client
+        .observations()
+        .watch_camera(Some("viewer"))
+        .await
+        .unwrap();
+    let streamed_frame = tokio::time::timeout(Duration::from_secs(2), cam_stream.message())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(streamed_frame.jpeg, [1, 2, 3]);
+
+    let mut sample_stream = fixture
+        .client
+        .observations()
+        .watch_camera_samples(Some("viewer"))
+        .await
+        .unwrap();
+    let streamed_sample = tokio::time::timeout(Duration::from_secs(2), sample_stream.message())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(streamed_sample.frame.unwrap().jpeg, [1, 2, 3]);
+}
+
+#[tokio::test]
+async fn zenoh_slow_subscriber_does_not_block_rx_or_other_rpcs() {
+    let mut broadcast = HashSet::new();
+    broadcast.insert("obs/imu");
+    let fixture = ZenohFixture::new(Some("slowsub"), broadcast).await;
+    let telemetry_pub = doso_zenoh::ZenohTelemetryPublisher::declare(
+        fixture.server.session.session(),
+        "doso/slowsub",
+    )
+    .await
+    .unwrap();
+
+    // Open a 200Hz IMU stream and intentionally DO NOT consume it.
+    let _stalled_imu = fixture.client.observations().watch_imu().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let sample = rpc::ImuSample {
+        angular_velocity_rad_s: Some(rpc::Vector3 {
+            x: 0.1,
+            y: 0.2,
+            z: 0.3,
+        }),
+        ..Default::default()
+    };
+    // Publish 400 samples (> default FifoChannel 256 + mpsc 64 = 320).
+    for _ in 0..400 {
+        telemetry_pub.publish_imu(&sample).await.unwrap();
+    }
+
+    // An unrelated unary RPC on the same shared RobotClient must still respond immediately.
+    let ping = tokio::time::timeout(Duration::from_secs(2), fixture.client.system().ping())
+        .await
+        .expect("slow subscriber must not deadlock Zenoh RX thread")
+        .unwrap();
+    assert_eq!(ping.status, "ok");
+}
+
+#[derive(Clone, Default)]
+struct TrackingTeleopMotion {
+    active_sessions: Arc<AtomicUsize>,
+    valid_velocities: Arc<AtomicUsize>,
+}
+
+#[tonic::async_trait]
+impl rpc::motion_server::Motion for TrackingTeleopMotion {
+    async fn controller(
+        &self,
+        _: Request<rpc::Empty>,
+    ) -> Result<Response<rpc::ControllerState>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    type ExternalControlStream =
+        Pin<Box<dyn Stream<Item = Result<rpc::ExternalControlReply, Status>> + Send>>;
+    async fn external_control(
+        &self,
+        _: Request<tonic::Streaming<rpc::ExternalControlRequest>>,
+    ) -> Result<Response<Self::ExternalControlStream>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn stand_up(&self, _: Request<rpc::Command>) -> Result<Response<rpc::Receipt>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn sit_down(&self, _: Request<rpc::Command>) -> Result<Response<rpc::Receipt>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn damp(&self, _: Request<rpc::Command>) -> Result<Response<rpc::Receipt>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn enable_motors(
+        &self,
+        _: Request<rpc::Command>,
+    ) -> Result<Response<rpc::Receipt>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn disable_motors(
+        &self,
+        _: Request<rpc::Command>,
+    ) -> Result<Response<rpc::Receipt>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn clear_motor_fault(
+        &self,
+        _: Request<rpc::ClearMotorFaultRequest>,
+    ) -> Result<Response<rpc::Receipt>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn list_gestures(
+        &self,
+        _: Request<rpc::Empty>,
+    ) -> Result<Response<rpc::GestureList>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn play_gesture(
+        &self,
+        _: Request<rpc::PlayGestureRequest>,
+    ) -> Result<Response<rpc::Receipt>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn profile(&self, _: Request<rpc::Empty>) -> Result<Response<rpc::ProfileInfo>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn switch_profile(
+        &self,
+        _: Request<rpc::SwitchProfileRequest>,
+    ) -> Result<Response<rpc::Receipt>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn speed_mode(
+        &self,
+        _: Request<rpc::Empty>,
+    ) -> Result<Response<rpc::SpeedModeStatus>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn set_speed_mode(
+        &self,
+        _: Request<rpc::SetSpeedModeRequest>,
+    ) -> Result<Response<rpc::SpeedModeStatus>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn body_height_status(
+        &self,
+        _: Request<rpc::Empty>,
+    ) -> Result<Response<rpc::BodyHeightStatus>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn set_body_height(
+        &self,
+        _: Request<rpc::SetBodyHeightRequest>,
+    ) -> Result<Response<rpc::BodyHeightStatus>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn recovery_status(
+        &self,
+        _: Request<rpc::Empty>,
+    ) -> Result<Response<rpc::RecoveryStatus>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn recovery_enter(
+        &self,
+        _: Request<rpc::RecoveryStartRequest>,
+    ) -> Result<Response<rpc::RecoveryStatus>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn recovery_enable(
+        &self,
+        _: Request<rpc::RecoverySessionRequest>,
+    ) -> Result<Response<rpc::RecoveryStatus>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn recovery_heartbeat(
+        &self,
+        _: Request<rpc::RecoverySessionRequest>,
+    ) -> Result<Response<rpc::RecoveryStatus>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn recovery_start(
+        &self,
+        _: Request<rpc::RecoveryStartRequest>,
+    ) -> Result<Response<rpc::RecoveryActionReply>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn recovery_cancel(
+        &self,
+        _: Request<rpc::RecoveryCancelRequest>,
+    ) -> Result<Response<rpc::RecoveryActionReply>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn recovery_exit(
+        &self,
+        _: Request<rpc::RecoverySessionRequest>,
+    ) -> Result<Response<rpc::RecoveryStatus>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn stop(&self, _: Request<rpc::Command>) -> Result<Response<rpc::Receipt>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn stop_motion(
+        &self,
+        _: Request<rpc::Command>,
+    ) -> Result<Response<rpc::Receipt>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn clear_emergency_stop(
+        &self,
+        _: Request<rpc::Command>,
+    ) -> Result<Response<rpc::Receipt>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn resume(&self, _: Request<rpc::Command>) -> Result<Response<rpc::Receipt>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn control_status(
+        &self,
+        _: Request<rpc::Empty>,
+    ) -> Result<Response<rpc::BodyControlStatus>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn control_state(
+        &self,
+        _: Request<rpc::Empty>,
+    ) -> Result<Response<rpc::ControlState>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    type WatchControlStateStream =
+        Pin<Box<dyn Stream<Item = Result<rpc::ControlState, Status>> + Send>>;
+    async fn watch_control_state(
+        &self,
+        _: Request<rpc::Empty>,
+    ) -> Result<Response<Self::WatchControlStateStream>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn velocity(
+        &self,
+        _: Request<rpc::Empty>,
+    ) -> Result<Response<rpc::VelocitySample>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    type WatchVelocityStream =
+        Pin<Box<dyn Stream<Item = Result<rpc::VelocitySample, Status>> + Send>>;
+    async fn watch_velocity(
+        &self,
+        _: Request<rpc::Empty>,
+    ) -> Result<Response<Self::WatchVelocityStream>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn odometry(
+        &self,
+        _: Request<rpc::Empty>,
+    ) -> Result<Response<rpc::OdometrySample>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    type WatchOdometryStream =
+        Pin<Box<dyn Stream<Item = Result<rpc::OdometrySample, Status>> + Send>>;
+    async fn watch_odometry(
+        &self,
+        _: Request<rpc::Empty>,
+    ) -> Result<Response<Self::WatchOdometryStream>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn status(&self, _: Request<rpc::Empty>) -> Result<Response<rpc::Snapshot>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    type WatchStateStream = Pin<Box<dyn Stream<Item = Result<rpc::Snapshot, Status>> + Send>>;
+    async fn watch_state(
+        &self,
+        _: Request<rpc::Empty>,
+    ) -> Result<Response<Self::WatchStateStream>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    type WatchStateAtStream = Pin<Box<dyn Stream<Item = Result<rpc::Snapshot, Status>> + Send>>;
+    async fn watch_state_at(
+        &self,
+        _: Request<rpc::WatchStateRequest>,
+    ) -> Result<Response<Self::WatchStateAtStream>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn body_state(&self, _: Request<rpc::Empty>) -> Result<Response<rpc::BodyState>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    type WatchBodyStateStream = Pin<Box<dyn Stream<Item = Result<rpc::BodyState, Status>> + Send>>;
+    async fn watch_body_state(
+        &self,
+        _: Request<rpc::Empty>,
+    ) -> Result<Response<Self::WatchBodyStateStream>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    type TeleopStream = Pin<Box<dyn Stream<Item = Result<rpc::TeleopReply, Status>> + Send>>;
+    async fn teleop(
+        &self,
+        request: Request<tonic::Streaming<rpc::TeleopRequest>>,
+    ) -> Result<Response<Self::TeleopStream>, Status> {
+        let active = Arc::clone(&self.active_sessions);
+        let velocities = Arc::clone(&self.valid_velocities);
+        active.fetch_add(1, Ordering::SeqCst);
+        let mut reqs = request.into_inner();
+        let (tx, rx) = tokio::sync::mpsc::channel(4);
+        tokio::spawn(async move {
+            struct Guard(Arc<AtomicUsize>);
+            impl Drop for Guard {
+                fn drop(&mut self) {
+                    self.0.fetch_sub(1, Ordering::SeqCst);
+                }
+            }
+            let _guard = Guard(active);
+            while let Ok(Some(req)) = reqs.message().await {
+                if matches!(req.action, Some(rpc::teleop_request::Action::Velocity(_))) {
+                    velocities.fetch_add(1, Ordering::SeqCst);
+                }
+                let cmd = req.command.unwrap_or_default();
+                let reply = rpc::TeleopReply {
+                    request_id: cmd.request_id,
+                    sequence: req.sequence,
+                    accepted: true,
+                    ingress_accepted: true,
+                    final_output_confirmed: true,
+                    input_window: 1,
+                    ..Default::default()
+                };
+                if tx.send(Ok(reply)).await.is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(Response::new(Box::pin(
+            tokio_stream::wrappers::ReceiverStream::new(rx),
+        )))
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn zenoh_abrupt_client_disconnect_releases_bidi_lease_and_rejects_forged_packets() {
+    let port = free_loopback_port();
+    let tracker = TrackingTeleopMotion::default();
+    let service = Service::default();
+    let mut builder = tonic::service::Routes::builder();
+    builder
+        .add_service(rpc::system_server::SystemServer::new(service))
+        .add_service(rpc::motion_server::MotionServer::new(tracker.clone()));
+    let (stop_tx, stop_rx) = oneshot::channel();
+    let _server = doso_zenoh::spawn_zenoh_server(
+        doso_zenoh::ZenohServerConfig {
+            listen: vec![format!("tcp/127.0.0.1:{port}")],
+            prefix: "doso/crash".into(),
+            scouting_multicast: false,
+            shm_enabled: false,
+            api_key: Some("test-only-key".into()),
+            ..Default::default()
+        },
+        builder.routes(),
+        HashSet::new(),
+        stop_rx,
+    )
+    .await
+    .unwrap();
+
+    // Sniffer peer attempts unauthenticated close/command injection on the active session.
+    let mut ep_cfg =
+        doso_zenoh::ZenohEndpoint::parse(&format!("zenoh://127.0.0.1:{port}/crash"), None).unwrap();
+    ep_cfg.explicit_only = true;
+    let rogue_session = doso_zenoh::zenoh::open(doso_zenoh::build_client_config(&ep_cfg).unwrap())
+        .await
+        .unwrap();
+    let sniffer = rogue_session
+        .declare_subscriber("doso/crash/motion/teleop/*/reply")
+        .await
+        .unwrap();
+
+    let mut cfg = Config::zenoh(format!("zenoh://127.0.0.1:{port}/crash"));
+    cfg.api_key = Some("test-only-key".into());
+    cfg.timeout = Duration::from_secs(4);
+    let client = DosoClient::with_config(cfg).await.unwrap();
+    let mut teleop = client.motion().teleop().await.unwrap();
+    assert_eq!(tracker.active_sessions.load(Ordering::SeqCst), 1);
+
+    // Trigger one legitimate reply so sniffer discovers the active `sid`.
+    let first_reply = tokio::time::timeout(Duration::from_secs(2), sniffer.recv_async())
+        .await
+        .ok()
+        .and_then(Result::ok);
+    if let Some(sample) = first_reply {
+        let key = sample.key_expr().as_str();
+        if let Some(base) = key.strip_suffix("/reply") {
+            // Forged close without per-session token must be ignored by server!
+            rogue_session
+                .put(
+                    format!("{base}/close"),
+                    doso_zenoh::zenoh::bytes::ZBytes::new(),
+                )
+                .await
+                .unwrap();
+            // Forged cmd without per-session token must be ignored by server!
+            rogue_session
+                .put(
+                    format!("{base}/cmd"),
+                    doso_zenoh::zenoh::bytes::ZBytes::from(vec![0x22, 0x00]),
+                )
+                .await
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(120)).await;
+        }
+    }
+
+    // Legitimate teleop session must still be alive and unaffected by forged packets.
+    assert_eq!(tracker.active_sessions.load(Ordering::SeqCst), 1);
+    assert_eq!(tracker.valid_velocities.load(Ordering::SeqCst), 0);
+    let vel_reply = teleop
+        .send_velocity(
+            rpc::TeleopVelocity {
+                vx_m_s: 0.3,
+                deadman: true,
+                ..Default::default()
+            },
+            Some("legit-vel"),
+        )
+        .await
+        .unwrap();
+    assert!(vel_reply.accepted);
+    assert_eq!(tracker.valid_velocities.load(Ordering::SeqCst), 1);
+
+    // Remove the rogue sniffer before testing subscriber-departure detection so the
+    // real client is the sole subscriber on `reply_topic`.
+    drop(sniffer);
+    let _ = rogue_session.close().await;
+
+    // Simulate abrupt client crash: close Zenoh session directly without sending `close_topic`.
+    client.zenoh_session().unwrap().close().await.unwrap();
+    // Wait for `matching_listener` departure grace (600ms) -> server must drop req_tx & release lease.
+    for _ in 0..40 {
+        if tracker.active_sessions.load(Ordering::SeqCst) == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(
+        tracker.active_sessions.load(Ordering::SeqCst),
+        0,
+        "abrupt client disconnect must release server-side Teleop stream"
+    );
+
+    drop(teleop);
+    drop(client);
+    let _ = stop_tx.send(());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn zenoh_udp_reliable_roundtrip() {
+    let udp_port = {
+        let sock = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        sock.local_addr().unwrap().port()
+    };
+    let service = Service::default();
+    let mut builder = tonic::service::Routes::builder();
+    builder
+        .add_service(rpc::system_server::SystemServer::new(service.clone()))
+        .add_service(rpc::motion_server::MotionServer::new(service));
+    let (stop_tx, stop_rx) = oneshot::channel();
+    let _server = doso_zenoh::spawn_zenoh_server(
+        doso_zenoh::ZenohServerConfig {
+            listen: vec![format!("udp/127.0.0.1:{udp_port}?rel=1")],
+            prefix: "doso/udptest".into(),
+            scouting_multicast: false,
+            shm_enabled: false,
+            api_key: Some("test-only-key".into()),
+            ..Default::default()
+        },
+        builder.routes(),
+        HashSet::new(),
+        stop_rx,
+    )
+    .await
+    .unwrap();
+
+    let mut cfg = Config::zenoh(format!("zenoh+udp://127.0.0.1:{udp_port}/udptest"));
+    cfg.api_key = Some("test-only-key".into());
+    cfg.timeout = Duration::from_secs(4);
+    let client = DosoClient::with_config(cfg).await.unwrap();
+    assert_eq!(client.system().ping().await.unwrap().status, "ok");
+    assert_eq!(
+        client
+            .motion()
+            .stand_up(Some("udp-stand"))
+            .await
+            .unwrap()
+            .stage,
+        "posture_requested"
+    );
+    let _ = stop_tx.send(());
+}
+
+#[tokio::test]
+async fn zenoh_drop_stream_and_client_outside_tokio_thread_never_panics() {
+    let fixture = ZenohFixture::new(None, HashSet::new()).await;
+    let mut cfg = Config::zenoh(&fixture.endpoint);
+    cfg.api_key = Some("test-only-key".into());
+    cfg.timeout = Duration::from_secs(4);
+    let client = DosoClient::with_config(cfg).await.unwrap();
+    let stream = client.motion().watch_velocity().await.unwrap();
+
+    // Drop CancelGuard-backed `tonic::Streaming` and `RobotClient` on a plain OS thread
+    // with NO Tokio runtime context: must NEVER panic.
+    let join = std::thread::spawn(move || {
+        drop(stream);
+        drop(client);
+    });
+    join.join()
+        .expect("dropping Zenoh stream and client outside Tokio runtime must not panic");
+}
+
+#[tokio::test]
+async fn zenoh_connect_timeout_bounds_unreachable_endpoint() {
+    // Pick a closed loopback port (TCP RST / refuse or short connect timeout) and verify
+    // `ZenohChannel::connect` completes well below Zenoh's default 10s open_timeout.
+    let closed_port = free_loopback_port();
+    let mut cfg = Config::zenoh(format!("zenoh://127.0.0.1:{closed_port}"));
+    cfg.timeout = Duration::from_millis(300);
+    let start = std::time::Instant::now();
+    let res = DosoClient::with_config(cfg).await;
+    assert!(res.is_err());
+    assert!(
+        start.elapsed() < Duration::from_secs(3),
+        "connect took {:?}, exceeding configured timeout budget",
+        start.elapsed()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn zenoh_low_level_redirect_inherits_uri_path_prefix() {
+    let fast_port = free_loopback_port();
+    let fast_service = Service::default();
+    let mut fast_builder = tonic::service::Routes::builder();
+    fast_builder.add_service(rpc::motion_server::MotionServer::new(fast_service.clone()));
+    let (fast_tx, fast_rx) = oneshot::channel();
+    let _fast_server = doso_zenoh::spawn_zenoh_server(
+        doso_zenoh::ZenohServerConfig {
+            listen: vec![format!("tcp/127.0.0.1:{fast_port}")],
+            prefix: "doso/fleet09".into(),
+            scouting_multicast: false,
+            shm_enabled: false,
+            api_key: Some("test-only-key".into()),
+            ..Default::default()
+        },
+        fast_builder.routes(),
+        HashSet::new(),
+        fast_rx,
+    )
+    .await
+    .unwrap();
+
+    // Main server advertises `low_level_endpoint` WITHOUT a `/fleet09` path;
+    // client connected via `zenoh://.../<ns>` must inherit `doso/fleet09` on redirect.
+    let main_port = free_loopback_port();
+    let mut main_builder = tonic::service::Routes::builder();
+    main_builder.add_service(rpc::system_server::SystemServer::new(RedirectingSystem {
+        low_level_endpoint: format!("zenoh://127.0.0.1:{fast_port}"),
+    }));
+    let (main_tx, main_rx) = oneshot::channel();
+    let _main_server = doso_zenoh::spawn_zenoh_server(
+        doso_zenoh::ZenohServerConfig {
+            listen: vec![format!("tcp/127.0.0.1:{main_port}")],
+            prefix: "doso/fleet09".into(),
+            scouting_multicast: false,
+            shm_enabled: false,
+            api_key: Some("test-only-key".into()),
+            ..Default::default()
+        },
+        main_builder.routes(),
+        HashSet::new(),
+        main_rx,
+    )
+    .await
+    .unwrap();
+
+    let mut cfg = Config::zenoh(format!("zenoh://127.0.0.1:{main_port}/fleet09"));
+    cfg.api_key = Some("test-only-key".into());
+    cfg.timeout = Duration::from_secs(5);
+    let robot = DosoClient::with_config(cfg).await.unwrap();
+    assert_eq!(robot.zenoh_prefix(), Some("doso/fleet09"));
+
+    let mut ll = robot.low_level(Some("z-ll-redir")).await.unwrap();
+    let mut cmds = vec![rpc::JointCommand::leg_pd(0.1, 10.0, 1.0); 12];
+    cmds.extend(std::iter::repeat_n(
+        rpc::JointCommand::wheel_vel(2.0, 1.5),
+        4,
+    ));
+    ll.publish_joints(cmds, Some("z-ll-redir-frame")).unwrap();
+    for _ in 0..100 {
+        if ll.state().unwrap().unwrap().last_sequence == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(fast_service.writes.load(Ordering::Relaxed), 1);
+    assert!(ll.close(Some("z-ll-redir-close")).await.unwrap().accepted);
+
+    let _ = fast_tx.send(());
+    let _ = main_tx.send(());
 }

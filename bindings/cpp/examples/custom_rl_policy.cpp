@@ -34,7 +34,8 @@ std::array<doso::JointCmd, 16> custom_policy_step(const doso::ImuSnapshot& /*imu
 }  // namespace
 
 int main(int argc, char** argv) {
-  std::string endpoint = "http://192.168.66.64:5052";
+  // Default native Zenoh endpoint (:7447); pass `--endpoint http://<ip>:5052` for gRPC.
+  std::string endpoint = "zenoh://192.168.66.64:7447";
   bool enable_motors = false;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];

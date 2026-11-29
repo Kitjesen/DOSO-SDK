@@ -107,9 +107,9 @@ impl Body for ZenohResponseBody {
             }
             Poll::Ready(None) => {
                 self.done = true;
-                Poll::Ready(Some(Ok(Frame::trailers(trailers_for_status(&Status::ok(
-                    "",
-                ))))))
+                Poll::Ready(Some(Ok(Frame::trailers(trailers_for_status(
+                    &Status::unavailable("zenoh response stream terminated unexpectedly"),
+                )))))
             }
         }
     }

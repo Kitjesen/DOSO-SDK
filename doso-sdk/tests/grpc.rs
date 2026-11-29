@@ -1,3 +1,5 @@
+#![cfg(feature = "server")]
+
 use doso_sdk::{
     rpc, Code, Config, DosoClient, ErrorKind, MapState, Pose, ProductState, TaskState, Terminal,
 };

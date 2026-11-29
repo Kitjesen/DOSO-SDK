@@ -23,6 +23,16 @@ class DosoError(RuntimeError):
     """Raised when an underlying DOSO SDK operation fails."""
 
 
+class _CConnectOptions(ctypes.Structure):
+    _fields_ = [
+        ("api_key", ctypes.c_char_p),
+        ("tls_ca_pem", ctypes.c_char_p),
+        ("zenoh_prefix", ctypes.c_char_p),
+        ("timeout_ms", ctypes.c_uint32),
+        ("_pad", ctypes.c_uint32),
+    ]
+
+
 class _CJointCmd(ctypes.Structure):
     _fields_ = [
         ("q", ctypes.c_double),
@@ -337,14 +347,17 @@ def _find_library() -> Path:
     else:
         lib_name = "libdoso_sdk_ffi.so"
 
-    repo_root = Path(__file__).resolve().parents[3]
-    candidates = [
-        repo_root / "target" / "release" / lib_name,
-        repo_root / "target" / "debug" / lib_name,
-        repo_root / "bindings" / "ffi" / "target" / "release" / lib_name,
-        repo_root / "bindings" / "ffi" / "target" / "debug" / lib_name,
-        Path(__file__).resolve().parent / lib_name,
-    ]
+    resolved = Path(__file__).resolve()
+    candidates = [resolved.parent / lib_name]
+    if len(resolved.parents) > 3:
+        repo_root = resolved.parents[3]
+        candidates = [
+            repo_root / "target" / "release" / lib_name,
+            repo_root / "target" / "debug" / lib_name,
+            repo_root / "bindings" / "ffi" / "target" / "release" / lib_name,
+            repo_root / "bindings" / "ffi" / "target" / "debug" / lib_name,
+            *candidates,
+        ]
     for candidate in candidates:
         if candidate.is_file():
             return candidate
@@ -372,18 +385,26 @@ def _lib() -> ctypes.CDLL:
         ctypes.c_char_p,
     ]
     lib.doso_robot_connect_with_tls.restype = ctypes.c_void_p
+    lib.doso_robot_connect_ex.argtypes = [
+        ctypes.c_char_p,
+        ctypes.POINTER(_CConnectOptions),
+    ]
+    lib.doso_robot_connect_ex.restype = ctypes.c_void_p
     lib.doso_robot_reconnect.argtypes = [ctypes.c_void_p]
     lib.doso_robot_reconnect.restype = ctypes.c_int32
     lib.doso_robot_free.argtypes = [ctypes.c_void_p]
     lib.doso_robot_free.restype = None
     lib.doso_robot_ping.argtypes = [ctypes.c_void_p]
     lib.doso_robot_ping.restype = ctypes.c_int32
+    lib.doso_robot_is_zenoh.argtypes = [ctypes.c_void_p]
+    lib.doso_robot_is_zenoh.restype = ctypes.c_int32
 
     for fn_name in (
         "doso_robot_id",
         "doso_firmware_version",
         "doso_robot_version",
         "doso_low_level_endpoint",
+        "doso_robot_zenoh_prefix",
     ):
         fn = getattr(lib, fn_name)
         fn.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t]
@@ -1217,14 +1238,28 @@ class RobotClient:
         timeout_ms: int = 10000,
         *,
         tls_ca_pem: Optional[str] = None,
+        zenoh_prefix: Optional[str] = None,
     ) -> "RobotClient":
         key_bytes = api_key.encode("utf-8") if api_key else None
-        if tls_ca_pem:
+        ca_bytes = tls_ca_pem.encode("utf-8") if tls_ca_pem else None
+        prefix_bytes = zenoh_prefix.encode("utf-8") if zenoh_prefix else None
+        if prefix_bytes is not None:
+            opts = _CConnectOptions(
+                api_key=key_bytes,
+                tls_ca_pem=ca_bytes,
+                zenoh_prefix=prefix_bytes,
+                timeout_ms=timeout_ms,
+                _pad=0,
+            )
+            handle = _lib().doso_robot_connect_ex(
+                endpoint.encode("utf-8"), ctypes.byref(opts)
+            )
+        elif ca_bytes is not None:
             handle = _lib().doso_robot_connect_with_tls(
                 endpoint.encode("utf-8"),
                 key_bytes,
                 timeout_ms,
-                tls_ca_pem.encode("utf-8"),
+                ca_bytes,
             )
         else:
             handle = _lib().doso_robot_connect(
@@ -1269,6 +1304,15 @@ class RobotClient:
     @property
     def low_level_endpoint(self) -> str:
         return _read_str("doso_low_level_endpoint", self._handle)
+
+    @property
+    def is_zenoh(self) -> bool:
+        return _lib().doso_robot_is_zenoh(self._handle) == 1
+
+    @property
+    def zenoh_prefix(self) -> Optional[str]:
+        value = _read_str("doso_robot_zenoh_prefix", self._handle)
+        return value or None
 
     def capabilities(self) -> Capabilities:
         raw = _CCapabilities()

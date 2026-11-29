@@ -28,6 +28,8 @@ class PythonSdkTest(unittest.TestCase):
         try:
             with RobotClient.connect(endpoint, timeout_ms=3000) as robot:
                 self.assertIs(DosoClient, RobotClient)
+                self.assertFalse(robot.is_zenoh)
+                self.assertIsNone(robot.zenoh_prefix)
                 robot.ping()
                 robot.reconnect()
                 robot.ping()
@@ -173,6 +175,8 @@ class PythonSdkTest(unittest.TestCase):
 
         try:
             with RobotClient.connect(endpoint, timeout_ms=5000) as robot:
+                self.assertTrue(robot.is_zenoh)
+                self.assertEqual(robot.zenoh_prefix, "doso/default")
                 robot.ping()
                 robot.reconnect()
                 robot.ping()
@@ -202,9 +206,44 @@ class PythonSdkTest(unittest.TestCase):
                     cmds = [JointCmd.damping(1.5) for _ in range(16)]
                     ll.publish_joints(cmds)
                     ll.enable()
-                    self.assertTrue(ll.state().active)
+                    state = ll.state()
+                    self.assertTrue(state.active)
+                    self.assertTrue(state.motor_output_enabled)
+                    self.assertTrue(state.remote_active)
+                    self.assertEqual(state.remote_buttons, 3)
 
                 self.assertEqual(robot.voice().chat("你好").reply_text, "收到: 你好")
+        finally:
+            lib.doso_test_mock_server_stop(mock)
+
+    def test_robot_zenoh_custom_prefix_on_raw_locator(self) -> None:
+        lib = _lib()
+        lib.doso_test_mock_zenoh_server_start_with_prefix.argtypes = [
+            ctypes.c_char_p,
+            ctypes.c_char_p,
+            ctypes.c_size_t,
+        ]
+        lib.doso_test_mock_zenoh_server_start_with_prefix.restype = ctypes.c_void_p
+        lib.doso_test_mock_server_stop.argtypes = [ctypes.c_void_p]
+        lib.doso_test_mock_server_stop.restype = None
+
+        buf = ctypes.create_string_buffer(128)
+        mock = lib.doso_test_mock_zenoh_server_start_with_prefix(
+            b"doso/py-custom", buf, len(buf)
+        )
+        self.assertTrue(mock)
+        endpoint = buf.value.decode("utf-8")
+        raw_locator = endpoint.replace("zenoh://", "tcp/", 1)
+
+        try:
+            with RobotClient.connect(
+                raw_locator, timeout_ms=5000, zenoh_prefix="doso/py-custom"
+            ) as robot:
+                self.assertTrue(robot.is_zenoh)
+                self.assertEqual(robot.zenoh_prefix, "doso/py-custom")
+                robot.ping()
+                robot.reconnect()
+                robot.ping()
         finally:
             lib.doso_test_mock_server_stop(mock)
 

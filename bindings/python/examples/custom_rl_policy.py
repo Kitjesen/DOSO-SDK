@@ -43,7 +43,11 @@ def custom_policy_step(imu: ImuSnapshot, joints: JointsSnapshot) -> List[JointCm
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run a custom Python RL policy via DOSO SDK.")
-    parser.add_argument("--endpoint", default="http://192.168.66.64:5052")
+    parser.add_argument(
+        "--endpoint",
+        default="zenoh://192.168.66.64:7447",
+        help="Robot endpoint (Zenoh zenoh://<ip>:7447 or gRPC http://<ip>:5052).",
+    )
     parser.add_argument("--api-key", default=None)
     parser.add_argument("--hz", type=float, default=50.0)
     parser.add_argument("--duration", type=float, default=5.0)

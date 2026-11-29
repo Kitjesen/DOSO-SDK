@@ -6,29 +6,40 @@ rust-version = "1.94"
 publish = false
 description = "Pure-Rust Zenoh transport (Protobuf payloads, unified 8-domain keyspace, Express/Drop QoS, SHM zero-copy) for DOSO-SDK and doso-brainstem"
 
+[features]
+default = [
+    "client",
+    "server",
+    "transport-tcp",
+    "transport-tls",
+    "transport-quic",
+    "transport-udp",
+    "transport-ws",
+    "shared-memory",
+]
+client = []
+server = ["client", "tonic/router", "tonic/server", "dep:prost"]
+transport-tcp = ["zenoh/transport_tcp"]
+transport-tls = ["zenoh/transport_tls"]
+transport-quic = ["zenoh/transport_quic", "zenoh/transport_quic_datagram"]
+transport-udp = ["zenoh/transport_udp"]
+transport-ws = ["zenoh/transport_ws"]
+unixsock = ["zenoh/transport_unixsock-stream"]
+shared-memory = ["zenoh/shared-memory"]
+
 [dependencies]
 anyhow = "1"
 bytes = "1"
-futures-core = "0.3"
 getrandom = "0.3"
 http = "1"
 http-body = "1"
 http-body-util = "0.1"
-prost = "0.14"
+prost = { version = "0.14", optional = true }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
-tonic = { version = "0.14", default-features = false, features = ["codegen", "router", "server"] }
+tonic = { version = "0.14", default-features = false, features = ["codegen"] }
 tower-service = "0.3"
 tracing = "0.1"
-zenoh = { version = "1.10", default-features = false, features = [
-    "transport_tcp",
-    "transport_udp",
-    "transport_quic",
-    "transport_quic_datagram",
-    "transport_tls",
-    "transport_ws",
-    "transport_unixsock-stream",
-    "shared-memory",
-] }
+zenoh = { version = "1.10", default-features = false }
 
 [dev-dependencies]
 tokio-stream = "0.1"

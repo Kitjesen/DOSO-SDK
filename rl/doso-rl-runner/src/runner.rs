@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Result};
-use doso_sdk::{rpc, ExternalControl, JointCommand, RobotClient};
+use doso_sdk::{rpc, ExternalControl, JointCommand, RobotClient, RobotConfig};
 use doso_shm_ipc::{DosoExternalCmdPayload, ExternalCmdWriter, ProprioRingReader};
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
@@ -128,16 +128,18 @@ impl ShmDataPlane {
         if let Some((seq, p)) = self.proprio_reader.read_latest(self.last_proprio_seq) {
             self.last_proprio_seq = seq;
             let now = Instant::now();
+            let mut imu_clock = SourceClockTracker::default();
+            imu_clock.record(None, now);
             self.cached_imu = ImuSnapshot {
                 quat_wxyz: p.imu_quat_wxyz,
                 ang_vel: p.imu_gyro_rad_s,
-                received_at: Some(now),
+                clock: imu_clock.clone(),
             };
             self.cached_joints = JointsSnapshot {
                 q: p.joint_q,
                 dq: p.joint_dq,
                 seen_mask: u16::MAX,
-                received_at: Some(now),
+                clock: imu_clock,
             };
         }
     }
@@ -147,10 +149,10 @@ impl ShmDataPlane {
         max_age_ms: f64,
     ) -> std::result::Result<(ImuSnapshot, JointsSnapshot), String> {
         self.poll_telemetry();
-        let Some(at) = self.cached_imu.received_at else {
+        let Some(age_ms) = self.cached_imu.clock.age_ms(Instant::now()) else {
             return Err("SHM proprioception telemetry not received".to_string());
         };
-        if at.elapsed().as_secs_f64() * 1000.0 > max_age_ms {
+        if age_ms > max_age_ms {
             return Err("SHM proprioception telemetry stale".to_string());
         }
         Ok((self.cached_imu.clone(), self.cached_joints.clone()))
@@ -186,11 +188,86 @@ impl ShmDataPlane {
     }
 }
 
+/// Tracks both local sample reception/advancement and monotonic `source_elapsed` lag
+/// so buffered or frozen telemetry cannot bypass `max_telemetry_age_ms`.
+#[derive(Clone, Default)]
+struct SourceClockTracker {
+    /// Minimum-latency `(local_instant, source_elapsed_ns)` anchor, smoothly tracking up
+    /// to 500 ppm clock crystal skew while flagging larger queue backlogs immediately.
+    anchor: Option<(Instant, i64)>,
+    last_source_ns: Option<i64>,
+    advanced_at: Option<Instant>,
+}
+
+impl SourceClockTracker {
+    /// Record a newly received sample. Returns `false` if the sample carries a strictly
+    /// older `source_elapsed` than already observed (caller should ignore out-of-order state).
+    fn record(&mut self, source_elapsed: Option<prost_types::Duration>, now: Instant) -> bool {
+        let Some(dur) = source_elapsed else {
+            self.advanced_at = Some(now);
+            return true;
+        };
+        let src_ns = dur
+            .seconds
+            .saturating_mul(1_000_000_000)
+            .saturating_add(i64::from(dur.nanos));
+        if let Some(prev) = self.last_source_ns {
+            if src_ns < prev {
+                return false;
+            }
+            if src_ns == prev {
+                return true;
+            }
+        }
+        self.last_source_ns = Some(src_ns);
+        self.advanced_at = Some(now);
+
+        match self.anchor {
+            None => self.anchor = Some((now, src_ns)),
+            Some((anchor_local, anchor_src_ns)) => {
+                let dt_ns = now
+                    .saturating_duration_since(anchor_local)
+                    .as_nanos()
+                    .min(i64::MAX as u128) as i64;
+                let expected_src_ns = anchor_src_ns.saturating_add(dt_ns);
+                // Allow up to 500 ppm crystal skew between host and robot monotonic clocks.
+                let skew_ns = dt_ns / 2_000;
+                if src_ns.saturating_add(skew_ns) >= expected_src_ns {
+                    self.anchor = Some((now, src_ns));
+                }
+            }
+        }
+        true
+    }
+
+    fn has_received(&self) -> bool {
+        self.advanced_at.is_some()
+    }
+
+    fn age_ms(&self, now: Instant) -> Option<f64> {
+        let local_age_ms = now
+            .saturating_duration_since(self.advanced_at?)
+            .as_secs_f64()
+            * 1000.0;
+        let (Some((anchor_local, anchor_src_ns)), Some(last_src_ns)) =
+            (self.anchor, self.last_source_ns)
+        else {
+            return Some(local_age_ms);
+        };
+        let dt_s = now.saturating_duration_since(anchor_local).as_secs_f64();
+        let expected_src_ns = anchor_src_ns as f64 + dt_s * 1e9;
+        let skew_tolerance_ms = dt_s * 0.5;
+        let source_lag_ms =
+            ((expected_src_ns - last_src_ns as f64) / 1e6 - skew_tolerance_ms).max(0.0);
+        Some(local_age_ms.max(source_lag_ms))
+    }
+}
+
 #[derive(Clone, Default)]
 struct ImuSnapshot {
     quat_wxyz: [f64; 4],
     ang_vel: [f64; 3],
-    received_at: Option<Instant>,
+    clock: SourceClockTracker,
 }
 
 #[derive(Clone)]
@@ -198,7 +275,7 @@ struct JointsSnapshot {
     q: [f64; NUM_JOINTS],
     dq: [f64; NUM_JOINTS],
     seen_mask: u16,
-    received_at: Option<Instant>,
+    clock: SourceClockTracker,
 }
 
 impl Default for JointsSnapshot {
@@ -207,7 +284,7 @@ impl Default for JointsSnapshot {
             q: [0.0; NUM_JOINTS],
             dq: [0.0; NUM_JOINTS],
             seen_mask: 0,
-            received_at: None,
+            clock: SourceClockTracker::default(),
         }
     }
 }
@@ -258,13 +335,15 @@ impl RlRunner {
         robot: &RobotClient,
         mut shutdown: oneshot::Receiver<()>,
     ) -> Result<RunnerReport> {
+        let transport = if robot.is_zenoh() { "Zenoh" } else { "gRPC" };
         let mut shm_plane = if self.config.shm_enabled {
             match ShmDataPlane::try_open(&self.config.shm_proprio_name, &self.config.shm_cmd_name) {
                 Ok(plane) => {
                     tracing::info!(
                         proprio = %self.config.shm_proprio_name,
                         cmd = %self.config.shm_cmd_name,
-                        "doso-rl-runner using direct POSIX SHM zero-copy data plane (control plane stays on gRPC)"
+                        transport,
+                        "doso-rl-runner using direct POSIX SHM zero-copy data plane (control plane stays on {transport})"
                     );
                     Some(plane)
                 }
@@ -272,8 +351,9 @@ impl RlRunner {
                     tracing::warn!(
                         proprio = %self.config.shm_proprio_name,
                         cmd = %self.config.shm_cmd_name,
+                        transport,
                         error = %err,
-                        "POSIX SHM unavailable; falling back to gRPC telemetry and command streams"
+                        "POSIX SHM unavailable; falling back to {transport} telemetry and command streams"
                     );
                     None
                 }
@@ -283,25 +363,24 @@ impl RlRunner {
         };
         let shm_active = shm_plane.is_some();
 
-        let (grpc_watches, _tasks) = if shm_active {
-            (None, TaskAbortGuard(Vec::new()))
+        let (telemetry_watches, _tasks, _telemetry_client) = if shm_active {
+            (None, TaskAbortGuard(Vec::new()), None)
         } else {
-            let imu_stream = robot.observations().watch_imu().await?;
-            let joint_stream = robot.observations().watch_joints().await?;
+            let (imu_stream, joint_stream, direct_client) = open_telemetry_streams(robot).await?;
             let (imu_tx, imu_rx) = watch::channel(ImuSnapshot::default());
             let (joints_tx, joints_rx) = watch::channel(JointsSnapshot::default());
             let guard = TaskAbortGuard(vec![
                 spawn_imu_watcher(imu_stream, imu_tx),
                 spawn_joint_watcher(joint_stream, joints_tx),
             ]);
-            (Some((imu_rx, joints_rx)), guard)
+            (Some((imu_rx, joints_rx)), guard, direct_client)
         };
 
         let mut ext = robot.low_level(None).await?;
 
         let q_initial = match wait_for_initial_telemetry(
             shm_plane.as_mut(),
-            grpc_watches.as_ref(),
+            telemetry_watches.as_ref(),
             self.config.telemetry_wait_timeout,
             &mut shutdown,
         )
@@ -405,7 +484,7 @@ impl RlRunner {
 
                     let (imu, joints) = match read_fresh_telemetry(
                         shm_plane.as_mut(),
-                        grpc_watches.as_ref(),
+                        telemetry_watches.as_ref(),
                         max_age_ms,
                     ) {
                         Ok(pair) => pair,
@@ -597,7 +676,7 @@ fn submit_commands(
 
 fn read_fresh_telemetry(
     shm: Option<&mut ShmDataPlane>,
-    grpc: Option<&(
+    streams: Option<&(
         watch::Receiver<ImuSnapshot>,
         watch::Receiver<JointsSnapshot>,
     )>,
@@ -606,25 +685,26 @@ fn read_fresh_telemetry(
     if let Some(plane) = shm {
         return plane.read_fresh(max_age_ms);
     }
-    let Some((imu_rx, joints_rx)) = grpc else {
+    let Some((imu_rx, joints_rx)) = streams else {
         return Err("no telemetry source active".to_string());
     };
+    let now = Instant::now();
     let imu = imu_rx.borrow().clone();
-    let Some(imu_at) = imu.received_at else {
+    let Some(imu_age_ms) = imu.clock.age_ms(now) else {
         return Err("IMU telemetry not received".to_string());
     };
-    if imu_at.elapsed().as_secs_f64() * 1000.0 > max_age_ms {
+    if imu_age_ms > max_age_ms {
         return Err("IMU telemetry stale".to_string());
     }
 
     let joints = joints_rx.borrow().clone();
-    let Some(j_at) = joints.received_at else {
+    let Some(joints_age_ms) = joints.clock.age_ms(now) else {
         return Err("joint telemetry not received".to_string());
     };
     if joints.seen_mask != u16::MAX {
         return Err("incomplete 16-joint state".to_string());
     }
-    if j_at.elapsed().as_secs_f64() * 1000.0 > max_age_ms {
+    if joints_age_ms > max_age_ms {
         return Err("joint telemetry stale".to_string());
     }
     Ok((imu, joints))
@@ -646,8 +726,8 @@ async fn wait_for_initial_telemetry(
         }
         if let Some(plane) = shm.as_deref_mut() {
             plane.poll_telemetry();
-            if plane.cached_imu.received_at.is_some()
-                && plane.cached_joints.received_at.is_some()
+            if plane.cached_imu.clock.has_received()
+                && plane.cached_joints.clock.has_received()
                 && plane.cached_joints.seen_mask == u16::MAX
             {
                 return Ok(plane.cached_joints.q);
@@ -655,8 +735,8 @@ async fn wait_for_initial_telemetry(
         } else if let Some((imu_rx, joints_rx)) = grpc {
             let imu = imu_rx.borrow();
             let joints = joints_rx.borrow();
-            if imu.received_at.is_some()
-                && joints.received_at.is_some()
+            if imu.clock.has_received()
+                && joints.clock.has_received()
                 && joints.seen_mask == u16::MAX
             {
                 return Ok(joints.q);
@@ -689,6 +769,87 @@ async fn safe_damp_and_close(
     let _ = robot.sport().damp(None).await;
 }
 
+fn raw_zenoh_has_explicit_prefix(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if let Some((_, rest)) = trimmed.split_once("://") {
+        let rest_no_query = rest.split('?').next().unwrap_or(rest);
+        if let Some((_, path)) = rest_no_query.split_once('/') {
+            return !path.trim_matches('/').is_empty();
+        }
+    }
+    false
+}
+
+fn is_zenoh_endpoint(raw: &str) -> bool {
+    let s = raw.trim();
+    s.starts_with("zenoh://")
+        || s.starts_with("zenoh+tcp://")
+        || s.starts_with("zenoh+udp://")
+        || s.starts_with("zenoh+quic://")
+        || s.starts_with("zenoh+tls://")
+        || s.starts_with("zenoh+ws://")
+        || s.starts_with("tcp/")
+        || s.starts_with("udp/")
+        || s.starts_with("quic/")
+        || s.starts_with("tls/")
+        || s.starts_with("ws/")
+}
+
+async fn open_telemetry_streams(
+    robot: &RobotClient,
+) -> Result<(
+    tonic::Streaming<rpc::ImuSample>,
+    tonic::Streaming<rpc::JointSample>,
+    Option<RobotClient>,
+)> {
+    if let Some(ll_ep) = robot
+        .system()
+        .info()
+        .low_level_endpoint
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        let mut cfg = RobotConfig::new(ll_ep);
+        if is_zenoh_endpoint(ll_ep) && !raw_zenoh_has_explicit_prefix(ll_ep) {
+            cfg.zenoh_prefix = robot.zenoh_prefix().map(str::to_owned);
+        }
+        match RobotClient::with_config(cfg).await {
+            Ok(direct) => match (
+                direct.observations().watch_imu().await,
+                direct.observations().watch_joints().await,
+            ) {
+                (Ok(imu), Ok(joints)) => {
+                    tracing::info!(
+                        low_level_endpoint = %ll_ep,
+                        "doso-rl-runner subscribed IMU/joint telemetry directly on low_level_endpoint"
+                    );
+                    return Ok((imu, joints, Some(direct)));
+                }
+                (imu_res, joints_res) => {
+                    tracing::warn!(
+                        low_level_endpoint = %ll_ep,
+                        imu_err = ?imu_res.err(),
+                        joints_err = ?joints_res.err(),
+                        "low_level_endpoint telemetry watch unavailable; falling back to primary gateway"
+                    );
+                }
+            },
+            Err(err) => {
+                tracing::warn!(
+                    low_level_endpoint = %ll_ep,
+                    error = %err,
+                    "failed connecting direct telemetry client to low_level_endpoint; falling back to primary gateway"
+                );
+            }
+        }
+    }
+
+    let imu_stream = robot.observations().watch_imu().await?;
+    let joint_stream = robot.observations().watch_joints().await?;
+    Ok((imu_stream, joint_stream, None))
+}
+
 fn spawn_imu_watcher(
     mut stream: tonic::Streaming<rpc::ImuSample>,
     tx: watch::Sender<ImuSnapshot>,
@@ -706,10 +867,12 @@ fn spawn_imu_watcher(
                 y: 0.0,
                 z: 0.0,
             });
-            let _ = tx.send(ImuSnapshot {
-                quat_wxyz: [q.w, q.x, q.y, q.z],
-                ang_vel: [gyro.x, gyro.y, gyro.z],
-                received_at: Some(Instant::now()),
+            let now = Instant::now();
+            tx.send_modify(|state| {
+                if state.clock.record(sample.source_elapsed, now) {
+                    state.quat_wxyz = [q.w, q.x, q.y, q.z];
+                    state.ang_vel = [gyro.x, gyro.y, gyro.z];
+                }
             });
         }
     })
@@ -721,7 +884,11 @@ fn spawn_joint_watcher(
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
         while let Ok(Some(sample)) = stream.message().await {
+            let now = Instant::now();
             tx.send_modify(|state| {
+                if !state.clock.record(sample.source_elapsed, now) {
+                    return;
+                }
                 for j in &sample.joints {
                     let idx = j.id as usize;
                     if idx < NUM_JOINTS {
@@ -730,7 +897,6 @@ fn spawn_joint_watcher(
                         state.seen_mask |= 1_u16 << idx;
                     }
                 }
-                state.received_at = Some(Instant::now());
             });
         }
     })
@@ -753,6 +919,8 @@ mod tests {
         flip_imu: Arc<AtomicBool>,
         damp_calls: Arc<AtomicUsize>,
         frames: Arc<Mutex<Vec<Vec<JointCommand>>>>,
+        low_level_endpoint: Option<String>,
+        reject_observations: bool,
     }
 
     #[tonic::async_trait]
@@ -767,7 +935,7 @@ mod tests {
                     robot_id: Some("thunder-test-1".into()),
                     firmware_version: Some("0.1.0".into()),
                     robot_version: Some("thunder".into()),
-                    low_level_endpoint: None,
+                    low_level_endpoint: self.low_level_endpoint.clone(),
                 }),
             }))
         }
@@ -873,6 +1041,9 @@ mod tests {
             &self,
             _: Request<rpc::Empty>,
         ) -> std::result::Result<Response<Self::WatchImuStream>, Status> {
+            if self.reject_observations {
+                return Err(Status::unimplemented("redirected to low_level_endpoint"));
+            }
             let (tx, rx) = tokio::sync::mpsc::channel(16);
             let flip = self.flip_imu.clone();
             tokio::spawn(async move {
@@ -927,6 +1098,9 @@ mod tests {
             &self,
             _: Request<rpc::Empty>,
         ) -> std::result::Result<Response<Self::WatchJointsStream>, Status> {
+            if self.reject_observations {
+                return Err(Status::unimplemented("redirected to low_level_endpoint"));
+            }
             let (tx, rx) = tokio::sync::mpsc::channel(16);
             tokio::spawn(async move {
                 let default_pos = DeployConfig::default().default_joint_pos;
@@ -1681,8 +1855,9 @@ mod tests {
                 listen: vec![format!("tcp/127.0.0.1:{port}")],
                 prefix: doso_zenoh::DEFAULT_PREFIX.to_owned(),
                 scouting_multicast: false,
-                shm_enabled: true,
+                shm_enabled: false,
                 api_key: None,
+                ..Default::default()
             },
             builder.routes(),
             std::collections::HashSet::new(),
@@ -1721,5 +1896,150 @@ mod tests {
 
         let _ = srv_tx.send(());
         let _ = zh.task.await;
+    }
+
+    #[test]
+    fn source_clock_tracker_catches_frozen_and_backlogged_telemetry() {
+        let dur_ms = |ms: i64| {
+            Some(prost_types::Duration {
+                seconds: ms / 1000,
+                nanos: ((ms % 1000) * 1_000_000) as i32,
+            })
+        };
+
+        let t0 = Instant::now();
+        let mut tracker = SourceClockTracker::default();
+        assert!(tracker.record(dur_ms(1_000), t0));
+        assert!(tracker.age_ms(t0).unwrap() < 1.0);
+
+        // Normal advancing 200 Hz sample stays fresh even with minor 100 ppm crystal drift.
+        let t1 = t0 + Duration::from_millis(50);
+        assert!(tracker.record(dur_ms(1_050), t1));
+        assert!(tracker.age_ms(t1).unwrap() < 5.0);
+
+        // Out-of-order strictly older sample is rejected.
+        let t2 = t1 + Duration::from_millis(5);
+        assert!(!tracker.record(dur_ms(1_040), t2));
+
+        // Frozen source_elapsed arriving freshly on consumer clock trips staleness.
+        let t3 = t1 + Duration::from_millis(200);
+        assert!(tracker.record(dur_ms(1_050), t3));
+        assert!(
+            tracker.age_ms(t3).unwrap() > 150.0,
+            "frozen source_elapsed must be flagged stale"
+        );
+
+        // Backlogged FIFO sample: consumer drains a strictly advancing sample that is
+        // 200 ms behind real time on the source clock; local Instant::now() would show 0 ms,
+        // but source lag catches it immediately.
+        let mut backlog = SourceClockTracker::default();
+        assert!(backlog.record(dur_ms(10_000), t0));
+        let t_late = t0 + Duration::from_millis(300);
+        assert!(backlog.record(dur_ms(10_080), t_late));
+        assert!(
+            backlog.age_ms(t_late).unwrap() > 150.0,
+            "buffered stale source_elapsed must be flagged stale despite fresh local receipt"
+        );
+    }
+
+    #[tokio::test]
+    async fn telemetry_follows_low_level_endpoint_when_redirected() {
+        // Board A serves both Observations and ExternalControl over Zenoh on a custom prefix.
+        let board_a = MockDosoGateway::default();
+        let listener_a = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port_a = listener_a.local_addr().unwrap().port();
+        drop(listener_a);
+
+        let mut builder_a = tonic::service::Routes::builder();
+        builder_a
+            .add_service(rpc::system_server::SystemServer::new(board_a.clone()))
+            .add_service(rpc::observations_server::ObservationsServer::new(
+                board_a.clone(),
+            ))
+            .add_service(rpc::motion_server::MotionServer::new(board_a.clone()));
+        let (tx_a, rx_a) = oneshot::channel();
+        let zh_a = doso_zenoh::spawn_zenoh_server(
+            doso_zenoh::ZenohServerConfig {
+                listen: vec![format!("tcp/127.0.0.1:{port_a}")],
+                prefix: "doso/fleet-redirect".to_owned(),
+                scouting_multicast: false,
+                shm_enabled: false,
+                api_key: None,
+                ..Default::default()
+            },
+            builder_a.routes(),
+            std::collections::HashSet::new(),
+            rx_a,
+        )
+        .await
+        .unwrap();
+
+        // Board B advertises Board A as `low_level_endpoint` (without path prefix -> inherits
+        // `doso/fleet-redirect`) and rejects observations locally so the test proves telemetry
+        // went directly to Board A.
+        let board_b = MockDosoGateway {
+            low_level_endpoint: Some(format!("zenoh://127.0.0.1:{port_a}")),
+            reject_observations: true,
+            ..MockDosoGateway::default()
+        };
+        let listener_b = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port_b = listener_b.local_addr().unwrap().port();
+        drop(listener_b);
+
+        let mut builder_b = tonic::service::Routes::builder();
+        builder_b
+            .add_service(rpc::system_server::SystemServer::new(board_b.clone()))
+            .add_service(rpc::observations_server::ObservationsServer::new(
+                board_b.clone(),
+            ))
+            .add_service(rpc::motion_server::MotionServer::new(board_b.clone()));
+        let (tx_b, rx_b) = oneshot::channel();
+        let zh_b = doso_zenoh::spawn_zenoh_server(
+            doso_zenoh::ZenohServerConfig {
+                listen: vec![format!("tcp/127.0.0.1:{port_b}")],
+                prefix: "doso/fleet-redirect".to_owned(),
+                scouting_multicast: false,
+                shm_enabled: false,
+                api_key: None,
+                ..Default::default()
+            },
+            builder_b.routes(),
+            std::collections::HashSet::new(),
+            rx_b,
+        )
+        .await
+        .unwrap();
+
+        let robot = RobotClient::connect(format!("zenoh://127.0.0.1:{port_b}/fleet-redirect"))
+            .await
+            .unwrap();
+        let deploy = DeployConfig {
+            step_dt: 0.01,
+            fix_stand_duration_s: 0.1,
+            ..DeployConfig::default()
+        };
+        let backend = Box::new(GainScheduleTestBackend::new(&deploy));
+        let cfg = RunnerConfig {
+            deploy,
+            target_cmd: [0.2, 0.0, 0.0],
+            max_steps: Some(8),
+            skip_fix_stand: true,
+            telemetry_wait_timeout: Duration::from_secs(3),
+            shm_enabled: false,
+            ..RunnerConfig::default()
+        };
+        let mut runner = RlRunner::new(cfg, backend).unwrap();
+        let (_stop_tx, stop_rx) = oneshot::channel();
+
+        let report = runner.run(&robot, stop_rx).await.unwrap();
+        assert!(!report.damp_triggered);
+        assert_eq!(report.policy_steps, 8);
+        assert!(!board_a.frames.lock().unwrap().is_empty());
+        assert!(board_b.frames.lock().unwrap().is_empty());
+
+        let _ = tx_b.send(());
+        let _ = tx_a.send(());
+        let _ = zh_b.task.await;
+        let _ = zh_a.task.await;
     }
 }

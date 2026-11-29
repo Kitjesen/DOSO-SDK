@@ -36,6 +36,26 @@ jobs:
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo clippy -p doso-sdk-ffi --all-targets --features test-mock --locked -- -D warnings
 
+      - name: Check lean client-only features
+        run: |
+          cargo check -p doso-zenoh --no-default-features --features "client,transport-tcp,transport-tls,transport-quic" --locked
+          cargo check -p doso-sdk --no-default-features --features "zenoh-quic" --locked
+
+      - name: Check Android JNI bridge cross-compilation (aarch64-linux-android)
+        if: runner.os == 'Linux'
+        run: |
+          rustup target add aarch64-linux-android
+          NDK_ROOT="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}}"
+          if [ -z "$NDK_ROOT" ] && [ -d /usr/local/lib/android/sdk/ndk ]; then
+            NDK_ROOT="$(ls -d /usr/local/lib/android/sdk/ndk/* | sort -V | tail -n 1)"
+          fi
+          test -n "$NDK_ROOT"
+          LLVM_BIN="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          CC_aarch64_linux_android="$LLVM_BIN/aarch64-linux-android24-clang" \
+          AR_aarch64_linux_android="$LLVM_BIN/llvm-ar" \
+          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$LLVM_BIN/aarch64-linux-android24-clang" \
+          cargo check -p doso-sdk-android --target aarch64-linux-android --locked
+
       - name: Test Rust SDK, Zenoh transport, and examples
         run: |
           cargo test -p doso-zenoh --locked
@@ -57,17 +77,32 @@ jobs:
       - name: Build & test C/Python FFI shared library
         run: |
           cargo build -p doso-sdk-ffi --locked
+          cargo test -p doso-sdk-ffi --locked
           cargo test -p doso-sdk-ffi --features test-mock --locked
 
-      - name: Test Python SDK and gRPC generator
+      - name: Test Python SDK, wheel install, and gRPC generator
         run: |
           cargo build -p doso-sdk-ffi --features test-mock --locked
           python -c "import os, pathlib, subprocess, sys; lib = (pathlib.Path('target/debug') / ('doso_sdk_ffi.dll' if sys.platform == 'win32' else 'libdoso_sdk_ffi.so')).resolve(); env = {**os.environ, 'DOSO_SDK_FFI_PATH': str(lib)}; subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-s', 'bindings/python/tests'], env=env, check=True)"
+          python -m pip install --quiet setuptools
+          python -m pip install --quiet --no-build-isolation --no-deps ./bindings/python
+          python -c "import doso_sdk; assert hasattr(doso_sdk.RobotClient, 'is_zenoh')"
           python -m pip install --quiet grpcio grpcio-tools
           python -m unittest scripts/test_generate_grpc.py
 
-      - name: Test C++17 RobotClient header-only wrapper (Linux)
+      - name: Test C++17 RobotClient via CMake (Linux)
         if: runner.os == 'Linux'
         run: |
-          g++ -std=c++17 -Wall -Wextra -Werror -Ibindings/cpp/include -Ibindings/ffi/include bindings/cpp/tests/smoke_test.cpp -ldl -o /tmp/doso_cpp_smoke
-          DOSO_SDK_FFI_PATH="$PWD/target/debug/libdoso_sdk_ffi.so" /tmp/doso_cpp_smoke
+          cmake -S bindings/cpp -B build-cpp -DCMAKE_CXX_FLAGS="-Wall -Wextra -Werror"
+          cmake --build build-cpp --parallel
+          DOSO_SDK_FFI_PATH="$PWD/target/debug/libdoso_sdk_ffi.so" ./build-cpp/doso_cpp_smoke
+
+      - name: Test C++17 RobotClient via CMake (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cmake -S bindings/cpp -B build-cpp
+          cmake --build build-cpp --config Debug --parallel
+          $env:DOSO_SDK_FFI_PATH = (Resolve-Path "target/debug/doso_sdk_ffi.dll").Path
+          $smoke = if (Test-Path "build-cpp/Debug/doso_cpp_smoke.exe") { "build-cpp/Debug/doso_cpp_smoke.exe" } else { "build-cpp/doso_cpp_smoke.exe" }
+          & $smoke

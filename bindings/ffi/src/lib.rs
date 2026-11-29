@@ -16,6 +16,16 @@ use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 
 #[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DosoConnectOptions {
+    pub api_key: *const c_char,
+    pub tls_ca_pem: *const c_char,
+    pub zenoh_prefix: *const c_char,
+    pub timeout_ms: u32,
+    pub _pad: u32,
+}
+
+#[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct DosoCapabilities {
     pub motion: u8,
@@ -307,6 +317,10 @@ fn ffi_ptr<T>(op: impl FnOnce() -> Result<*mut T, String>) -> *mut T {
     }
 }
 
+fn ffi_void(op: impl FnOnce()) {
+    let _ = catch_unwind(AssertUnwindSafe(op));
+}
+
 fn map_sdk_err(err: doso_sdk::Error) -> String {
     match err.reason_code() {
         Some(code) => format!("{err} (reason_code={code}, code={:?})", err.code()),
@@ -335,14 +349,17 @@ unsafe fn connect_robot_impl(
     api_key: *const c_char,
     timeout_ms: u32,
     tls_ca_pem: *const c_char,
+    zenoh_prefix: *const c_char,
 ) -> *mut DosoRobot {
     ffi_ptr(|| {
         let ep = required_str(endpoint, "endpoint")?;
         let key = optional_str(api_key)?;
         let ca_pem = optional_str(tls_ca_pem)?;
+        let prefix = optional_str(zenoh_prefix)?;
         let mut config = RobotConfig::new(ep);
         config.api_key = key.map(str::to_owned);
         config.tls_ca_certificate = ca_pem.map(|pem| pem.as_bytes().to_vec());
+        config.zenoh_prefix = prefix.map(str::to_owned);
         if timeout_ms > 0 {
             config.timeout = Duration::from_millis(u64::from(timeout_ms));
         }
@@ -362,7 +379,7 @@ pub unsafe extern "C" fn doso_robot_connect(
     api_key: *const c_char,
     timeout_ms: u32,
 ) -> *mut DosoRobot {
-    connect_robot_impl(endpoint, api_key, timeout_ms, ptr::null())
+    connect_robot_impl(endpoint, api_key, timeout_ms, ptr::null(), ptr::null())
 }
 
 #[no_mangle]
@@ -372,7 +389,24 @@ pub unsafe extern "C" fn doso_robot_connect_with_tls(
     timeout_ms: u32,
     tls_ca_pem: *const c_char,
 ) -> *mut DosoRobot {
-    connect_robot_impl(endpoint, api_key, timeout_ms, tls_ca_pem)
+    connect_robot_impl(endpoint, api_key, timeout_ms, tls_ca_pem, ptr::null())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn doso_robot_connect_ex(
+    endpoint: *const c_char,
+    options: *const DosoConnectOptions,
+) -> *mut DosoRobot {
+    let (api_key, timeout_ms, tls_ca_pem, zenoh_prefix) = match options.as_ref() {
+        Some(opts) => (
+            opts.api_key,
+            opts.timeout_ms,
+            opts.tls_ca_pem,
+            opts.zenoh_prefix,
+        ),
+        None => (ptr::null(), 0, ptr::null(), ptr::null()),
+    };
+    connect_robot_impl(endpoint, api_key, timeout_ms, tls_ca_pem, zenoh_prefix)
 }
 
 #[no_mangle]
@@ -386,17 +420,22 @@ pub unsafe extern "C" fn doso_robot_reconnect(robot: *mut DosoRobot) -> i32 {
         if previous_id.is_some() && previous_id != fresh.system().info().robot_id {
             return Err("robot identity changed during reconnect".to_owned());
         }
-        let mut guard = robot.client.write().unwrap_or_else(|e| e.into_inner());
-        *guard = Arc::new(fresh);
+        let previous = {
+            let mut guard = robot.client.write().unwrap_or_else(|e| e.into_inner());
+            std::mem::replace(&mut *guard, Arc::new(fresh))
+        };
+        drop(previous);
         Ok(())
     })
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn doso_robot_free(robot: *mut DosoRobot) {
-    if !robot.is_null() {
-        drop(Box::from_raw(robot));
-    }
+    ffi_void(|| {
+        if !robot.is_null() {
+            drop(Box::from_raw(robot));
+        }
+    });
 }
 
 #[no_mangle]
@@ -411,6 +450,32 @@ pub unsafe extern "C" fn doso_robot_ping(robot: *const DosoRobot) -> i32 {
         }
         Ok(())
     })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn doso_robot_is_zenoh(robot: *const DosoRobot) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(robot) = robot.as_ref() else {
+            return -1;
+        };
+        i32::from(robot.client().is_zenoh())
+    }))
+    .unwrap_or(-2)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn doso_robot_zenoh_prefix(
+    robot: *const DosoRobot,
+    buf: *mut c_char,
+    cap: usize,
+) -> usize {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(robot) = robot.as_ref() else {
+            return 0;
+        };
+        write_c_string(robot.client().zenoh_prefix().unwrap_or(""), buf, cap)
+    }))
+    .unwrap_or(0)
 }
 
 #[no_mangle]
@@ -1150,9 +1215,11 @@ pub unsafe extern "C" fn doso_observations_latest_joints(
 
 #[no_mangle]
 pub unsafe extern "C" fn doso_observations_stop_telemetry(telemetry: *mut DosoTelemetry) {
-    if !telemetry.is_null() {
-        drop(Box::from_raw(telemetry));
-    }
+    ffi_void(|| {
+        if !telemetry.is_null() {
+            drop(Box::from_raw(telemetry));
+        }
+    });
 }
 
 #[no_mangle]
@@ -1309,9 +1376,11 @@ pub unsafe extern "C" fn doso_teleop_release(teleop: *mut DosoTeleop) -> i32 {
 
 #[no_mangle]
 pub unsafe extern "C" fn doso_teleop_free(teleop: *mut DosoTeleop) {
-    if !teleop.is_null() {
-        drop(Box::from_raw(teleop));
-    }
+    ffi_void(|| {
+        if !teleop.is_null() {
+            drop(Box::from_raw(teleop));
+        }
+    });
 }
 
 #[no_mangle]
@@ -1451,9 +1520,11 @@ pub unsafe extern "C" fn doso_low_level_close(session_ptr: *mut DosoLowLevel) ->
 
 #[no_mangle]
 pub unsafe extern "C" fn doso_low_level_free(session_ptr: *mut DosoLowLevel) {
-    if !session_ptr.is_null() {
-        drop(Box::from_raw(session_ptr));
-    }
+    ffi_void(|| {
+        if !session_ptr.is_null() {
+            drop(Box::from_raw(session_ptr));
+        }
+    });
 }
 
 #[no_mangle]
@@ -2714,10 +2785,11 @@ mod mock_server {
     pub struct DosoMockServerHandle {
         writes: Arc<AtomicU64>,
         shutdown: Option<oneshot::Sender<()>>,
+        task: Option<JoinHandle<()>>,
     }
 
     pub fn start() -> Result<(String, Box<DosoMockServerHandle>), String> {
-        let (endpoint, shutdown, writes) = runtime().block_on(async {
+        let (endpoint, shutdown, writes, task) = runtime().block_on(async {
             let listener = TcpListener::bind("127.0.0.1:0")
                 .await
                 .map_err(|e| e.to_string())?;
@@ -2733,26 +2805,29 @@ mod mock_server {
                 ))
                 .add_service(rpc::navigation_server::NavigationServer::new(svc.clone()))
                 .add_service(rpc::voice_server::VoiceServer::new(svc));
-            tokio::spawn(async move {
+            let task = tokio::spawn(async move {
                 let _ = server
                     .serve_with_incoming_shutdown(TcpListenerStream::new(listener), async {
                         let _ = rx.await;
                     })
                     .await;
             });
-            Ok::<_, String>((format!("http://{addr}"), tx, writes))
+            Ok::<_, String>((format!("http://{addr}"), tx, writes, task))
         })?;
         Ok((
             endpoint,
             Box::new(DosoMockServerHandle {
                 writes,
                 shutdown: Some(shutdown),
+                task: Some(task),
             }),
         ))
     }
 
-    pub fn start_zenoh() -> Result<(String, Box<DosoMockServerHandle>), String> {
-        let (endpoint, shutdown, writes) = runtime().block_on(async {
+    pub fn start_zenoh_with_prefix(
+        prefix: &str,
+    ) -> Result<(String, Box<DosoMockServerHandle>), String> {
+        let (endpoint, shutdown, writes, task) = runtime().block_on(async {
             let listener = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
             let port = listener.local_addr().map_err(|e| e.to_string())?.port();
             drop(listener);
@@ -2768,13 +2843,14 @@ mod mock_server {
                 .add_service(rpc::navigation_server::NavigationServer::new(svc.clone()))
                 .add_service(rpc::voice_server::VoiceServer::new(svc));
             let (tx, rx) = oneshot::channel::<()>();
-            let _handle = doso_zenoh::spawn_zenoh_server(
+            let handle = doso_zenoh::spawn_zenoh_server(
                 doso_zenoh::ZenohServerConfig {
                     listen: vec![format!("tcp/127.0.0.1:{port}")],
-                    prefix: doso_zenoh::DEFAULT_PREFIX.to_owned(),
+                    prefix: prefix.to_owned(),
                     scouting_multicast: false,
-                    shm_enabled: true,
+                    shm_enabled: false,
                     api_key: None,
+                    ..Default::default()
                 },
                 builder.routes(),
                 std::collections::HashSet::new(),
@@ -2782,15 +2858,23 @@ mod mock_server {
             )
             .await
             .map_err(|e| e.to_string())?;
-            Ok::<_, String>((format!("zenoh://127.0.0.1:{port}"), tx, writes))
+            let task = tokio::spawn(async move {
+                let _ = handle.task.await;
+            });
+            Ok::<_, String>((format!("zenoh://127.0.0.1:{port}"), tx, writes, task))
         })?;
         Ok((
             endpoint,
             Box::new(DosoMockServerHandle {
                 writes,
                 shutdown: Some(shutdown),
+                task: Some(task),
             }),
         ))
+    }
+
+    pub fn start_zenoh() -> Result<(String, Box<DosoMockServerHandle>), String> {
+        start_zenoh_with_prefix(doso_zenoh::DEFAULT_PREFIX)
     }
 
     pub fn writes(handle: &DosoMockServerHandle) -> u64 {
@@ -2800,6 +2884,11 @@ mod mock_server {
     pub fn stop(mut handle: DosoMockServerHandle) {
         if let Some(tx) = handle.shutdown.take() {
             let _ = tx.send(());
+        }
+        if let Some(task) = handle.task.take() {
+            runtime().block_on(async move {
+                let _ = tokio::time::timeout(Duration::from_secs(2), task).await;
+            });
         }
     }
 }
@@ -2838,20 +2927,40 @@ pub unsafe extern "C" fn doso_test_mock_zenoh_server_start(
 
 #[cfg(any(test, feature = "test-mock"))]
 #[no_mangle]
+pub unsafe extern "C" fn doso_test_mock_zenoh_server_start_with_prefix(
+    prefix: *const c_char,
+    endpoint_buf: *mut c_char,
+    endpoint_cap: usize,
+) -> *mut DosoMockServer {
+    ffi_ptr(|| {
+        let prefix = optional_str(prefix)?.unwrap_or(doso_zenoh::DEFAULT_PREFIX);
+        let (endpoint, handle) = mock_server::start_zenoh_with_prefix(prefix)?;
+        write_c_string(&endpoint, endpoint_buf, endpoint_cap);
+        Ok(Box::into_raw(handle).cast::<DosoMockServer>())
+    })
+}
+
+#[cfg(any(test, feature = "test-mock"))]
+#[no_mangle]
 pub unsafe extern "C" fn doso_test_mock_server_writes(server: *const DosoMockServer) -> u64 {
-    let Some(handle) = server.cast::<mock_server::DosoMockServerHandle>().as_ref() else {
-        return 0;
-    };
-    mock_server::writes(handle)
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(handle) = server.cast::<mock_server::DosoMockServerHandle>().as_ref() else {
+            return 0;
+        };
+        mock_server::writes(handle)
+    }))
+    .unwrap_or(0)
 }
 
 #[cfg(any(test, feature = "test-mock"))]
 #[no_mangle]
 pub unsafe extern "C" fn doso_test_mock_server_stop(server: *mut DosoMockServer) {
-    if !server.is_null() {
-        let boxed = Box::from_raw(server.cast::<mock_server::DosoMockServerHandle>());
-        mock_server::stop(*boxed);
-    }
+    ffi_void(|| {
+        if !server.is_null() {
+            let boxed = Box::from_raw(server.cast::<mock_server::DosoMockServerHandle>());
+            mock_server::stop(*boxed);
+        }
+    });
 }
 
 #[cfg(test)]
@@ -2870,6 +2979,12 @@ mod tests {
             let c_ep = CString::new(endpoint).unwrap();
             let robot = doso_robot_connect(c_ep.as_ptr(), ptr::null(), 3000);
             assert!(!robot.is_null());
+            assert_eq!(doso_robot_is_zenoh(robot), 0);
+            let mut prefix_buf = [0 as c_char; 64];
+            assert_eq!(
+                doso_robot_zenoh_prefix(robot, prefix_buf.as_mut_ptr(), prefix_buf.len()),
+                0
+            );
             assert_eq!(doso_robot_ping(robot), 0);
             assert_eq!(doso_robot_reconnect(robot), 0);
             assert_eq!(doso_robot_ping(robot), 0);
@@ -3157,6 +3272,15 @@ mod tests {
             let c_ep = CString::new(endpoint).unwrap();
             let robot = doso_robot_connect(c_ep.as_ptr(), ptr::null(), 5000);
             assert!(!robot.is_null());
+            assert_eq!(doso_robot_is_zenoh(robot), 1);
+            let mut prefix_buf = [0 as c_char; 64];
+            let prefix_len =
+                doso_robot_zenoh_prefix(robot, prefix_buf.as_mut_ptr(), prefix_buf.len());
+            assert_eq!(prefix_len, "doso/default".len());
+            assert_eq!(
+                CStr::from_ptr(prefix_buf.as_ptr()).to_str().unwrap(),
+                "doso/default"
+            );
             assert_eq!(doso_robot_ping(robot), 0);
             assert_eq!(doso_robot_reconnect(robot), 0);
             assert_eq!(doso_robot_ping(robot), 0);
@@ -3176,13 +3300,14 @@ mod tests {
             for _ in 0..80 {
                 assert_eq!(doso_observations_latest_imu(telemetry, &mut imu), 0);
                 assert_eq!(doso_observations_latest_joints(telemetry, &mut joints), 0);
-                if imu.available == 1 && joints.available == 1 {
+                if imu.available == 1 && joints.complete == 1 {
                     break;
                 }
                 std::thread::sleep(Duration::from_millis(15));
             }
             assert_eq!(imu.available, 1);
             assert_eq!(joints.available, 1);
+            assert_eq!(joints.complete, 1);
             doso_observations_stop_telemetry(telemetry);
 
             let teleop = doso_teleop_take_control(robot);
@@ -3202,10 +3327,57 @@ mod tests {
             }; 16];
             assert_eq!(doso_low_level_publish_joints16(ll, cmds.as_ptr()), 0);
             assert_eq!(doso_low_level_enable(ll), 0);
+            let mut snap = DosoControllerSnapshot::default();
+            assert_eq!(doso_low_level_get_state(ll, &mut snap), 0);
+            assert_eq!(snap.active, 1);
+            assert_eq!(snap.motor_output_enabled, 1);
+            assert_eq!(snap.remote_active, 1);
+            assert_eq!(snap.remote_buttons, 3);
             assert_eq!(doso_low_level_close(ll), 0);
             doso_low_level_free(ll);
 
             assert!(doso_test_mock_server_writes(mock) >= 1);
+            doso_robot_free(robot);
+            doso_test_mock_server_stop(mock);
+        }
+    }
+
+    #[test]
+    fn c_abi_connect_ex_supports_custom_zenoh_prefix_on_raw_locator() {
+        unsafe {
+            let custom_prefix = CString::new("doso/fleet-07").unwrap();
+            let mut ep_buf = [0 as c_char; 128];
+            let mock = doso_test_mock_zenoh_server_start_with_prefix(
+                custom_prefix.as_ptr(),
+                ep_buf.as_mut_ptr(),
+                ep_buf.len(),
+            );
+            assert!(!mock.is_null());
+            let endpoint = CStr::from_ptr(ep_buf.as_ptr()).to_str().unwrap().to_owned();
+            let raw_locator = endpoint.replacen("zenoh://", "tcp/", 1);
+            let c_loc = CString::new(raw_locator).unwrap();
+
+            let opts = DosoConnectOptions {
+                api_key: ptr::null(),
+                tls_ca_pem: ptr::null(),
+                zenoh_prefix: custom_prefix.as_ptr(),
+                timeout_ms: 5000,
+                _pad: 0,
+            };
+            let robot = doso_robot_connect_ex(c_loc.as_ptr(), &opts);
+            assert!(!robot.is_null());
+            assert_eq!(doso_robot_is_zenoh(robot), 1);
+            let mut prefix_buf = [0 as c_char; 64];
+            let len = doso_robot_zenoh_prefix(robot, prefix_buf.as_mut_ptr(), prefix_buf.len());
+            assert_eq!(len, "doso/fleet-07".len());
+            assert_eq!(
+                CStr::from_ptr(prefix_buf.as_ptr()).to_str().unwrap(),
+                "doso/fleet-07"
+            );
+            assert_eq!(doso_robot_ping(robot), 0);
+            assert_eq!(doso_robot_reconnect(robot), 0);
+            assert_eq!(doso_robot_ping(robot), 0);
+
             doso_robot_free(robot);
             doso_test_mock_server_stop(mock);
         }

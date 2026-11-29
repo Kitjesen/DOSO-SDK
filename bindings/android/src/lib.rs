@@ -146,7 +146,9 @@ fn start(endpoint: String, kind: CloudKind) -> Result<i64, std::io::Error> {
     let spawned = std::thread::Builder::new()
         .name("doso-point-cloud".into())
         .spawn(move || {
-            let runtime = match tokio::runtime::Builder::new_current_thread()
+            let runtime = match tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .thread_name("doso-pc-worker")
                 .enable_all()
                 .build()
             {
@@ -168,6 +170,9 @@ fn start(endpoint: String, kind: CloudKind) -> Result<i64, std::io::Error> {
                     }
                 }
             });
+            // Allow Zenoh session close tasks a brief window to flush without blocking on
+            // an in-flight `spawn_blocking` connect against an unresponsive peer.
+            runtime.shutdown_timeout(Duration::from_millis(300));
         });
     if let Err(error) = spawned {
         lock(sessions()).remove(&handle);
@@ -417,6 +422,28 @@ mod tests {
         stop(handle);
         assert!(before.elapsed() < Duration::from_secs(1));
         done.recv_timeout(Duration::from_secs(3)).unwrap();
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn stop_cancels_a_zenoh_connection_waiting_for_server_response() {
+        use std::net::TcpListener;
+        use std::sync::mpsc;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("zenoh://{}", listener.local_addr().unwrap());
+        let (accepted, ready) = mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let (_socket, _) = listener.accept().unwrap();
+            let _ = accepted.send(());
+            std::thread::sleep(Duration::from_millis(400));
+        });
+        let handle = start(endpoint, CloudKind::Scan).unwrap();
+        ready.recv_timeout(Duration::from_secs(3)).unwrap();
+        let before = Instant::now();
+        stop(handle);
+        assert!(before.elapsed() < Duration::from_secs(1));
+        assert!(!lock(sessions()).contains_key(&handle));
         server.join().unwrap();
     }
 }

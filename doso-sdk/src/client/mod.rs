@@ -174,12 +174,24 @@ impl RobotClient {
         else {
             return Ok(self.channel.clone());
         };
-        let endpoint = EndpointSpec::parse(
-            raw,
-            self.timeout,
-            self.tls_ca_certificate.as_deref(),
-            self.zenoh_prefix.as_deref(),
-        )?;
+        let tls_ca = if EndpointSpec::raw_uses_tls(raw) {
+            self.tls_ca_certificate.as_deref()
+        } else {
+            None
+        };
+        let prefix_override = if self.zenoh_prefix.is_some() {
+            self.zenoh_prefix.as_deref()
+        } else if doso_zenoh::ZenohEndpoint::is_zenoh_uri(raw)
+            && !doso_zenoh::ZenohEndpoint::has_explicit_prefix(raw)
+        {
+            self.channel.zenoh_prefix()
+        } else {
+            None
+        };
+        let endpoint = EndpointSpec::parse(raw, self.timeout, tls_ca, prefix_override)?;
+        if self.endpoint.matches_target(&endpoint) {
+            return Ok(self.channel.clone());
+        }
         endpoint.connect(self.timeout).await
     }
 

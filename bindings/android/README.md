@@ -44,7 +44,7 @@ target. The script uses NDK clang directly and does not require `cargo-ndk`.
 
 ```powershell
 rustup target add aarch64-linux-android
-./android/build.ps1 -NdkRoot "$env:ANDROID_HOME/ndk/27.1.12297006" -OutputDir <module-jniLibs>
+./bindings/android/build.ps1 -NdkRoot "$env:ANDROID_HOME/ndk/27.1.12297006" -OutputDir <module-jniLibs>
 ```
 
 The output is `<module-jniLibs>/arm64-v8a/libdoso_sdk_android.so`. `-Abi x86_64`
@@ -55,11 +55,14 @@ claim an App ABI is supported without packaging its matching native library.
 
 ## Connection boundary
 
-The endpoint must be the actual SDK gRPC endpoint, commonly port 5052, rather
-than the HTTP/WebSocket port 5050. Android must validate endpoint ownership and
-its network policy before calling JNI. Rust sockets do not inherit OkHttp's
-cleartext policy automatically. TLS follows the existing Rust SDK certificate
-validation; this is not Android KeyChain or Brainstem mTLS integration.
+The endpoint must be a valid DOSO SDK endpoint — either native Zenoh (`zenoh://<host>:7447`
+/ `zenoh+quic://...` / `zenoh+tls://...`) or gRPC (`http://<host>:5052` / `https://...`),
+rather than the HTTP/WebSocket port 5050. The Android crate links `doso-sdk` with lean
+client-only features (no `zenoh-shm`, which is unsupported on Android, and no server
+router). Android must validate endpoint ownership and its network policy before calling
+JNI. Rust sockets do not inherit OkHttp's cleartext policy automatically. TLS follows the
+existing Rust SDK certificate validation; this is not Android KeyChain or Brainstem mTLS
+integration.
 
 On 2026-11-05, an isolated Android 13 arm64 instrumentation test received
 changing simulated clouds through the actual LingTu Gateway and this Rust/JNI

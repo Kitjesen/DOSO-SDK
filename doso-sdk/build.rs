@@ -15,7 +15,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     protos.sort();
+    let build_server = std::env::var_os("CARGO_FEATURE_SERVER").is_some();
     tonic_prost_build::configure()
+        .build_server(build_server)
         .protoc_arg("--experimental_allow_proto3_optional")
         .compile_protos(&protos, &["../proto/doso".into()])?;
     println!("cargo:rerun-if-changed=../proto/doso");
@@ -29,6 +31,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "../proto/brainstem/brainstem_api/recovery.proto",
     ];
     tonic_prost_build::configure()
+        .build_server(build_server)
         .protoc_arg("--experimental_allow_proto3_optional")
         .compile_protos(&brainstem_protos, &["../proto/brainstem"])?;
     println!("cargo:rerun-if-changed=../proto/brainstem");

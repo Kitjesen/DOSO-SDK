@@ -23,6 +23,8 @@ int main() {
   assert(mock != nullptr);
 
   auto robot = doso::RobotClient::connect(endpoint, "", 3000);
+  assert(!robot.is_zenoh());
+  assert(robot.zenoh_prefix().empty());
   robot.ping();
   robot.reconnect();
   robot.ping();
@@ -150,6 +152,8 @@ int main() {
   assert(std::strncmp(z_endpoint, "zenoh://", 8) == 0);
 
   auto z_robot = doso::RobotClient::connect(z_endpoint, "", 5000);
+  assert(z_robot.is_zenoh());
+  assert(z_robot.zenoh_prefix() == "doso/default");
   z_robot.ping();
   z_robot.reconnect();
   z_robot.ping();
@@ -181,9 +185,36 @@ int main() {
     }
     ll.publish_joints(cmds);
     ll.enable();
+    auto state = ll.state();
+    assert(state.active);
+    assert(state.motor_output_enabled);
+    assert(state.remote_active);
+    assert(state.remote_buttons == 3);
     ll.close();
   }
   stop_fn(z_mock);
+
+  // Verify custom zenoh_prefix via raw tcp/ locator (`doso_robot_connect_ex`).
+  auto start_zenoh_prefix_fn =
+      api.optional_symbol<decltype(&doso_test_mock_zenoh_server_start_with_prefix)>(
+          "doso_test_mock_zenoh_server_start_with_prefix");
+  assert(start_zenoh_prefix_fn != nullptr);
+  char zp_endpoint[128]{};
+  DosoMockServer* zp_mock =
+      start_zenoh_prefix_fn("doso/cpp-custom", zp_endpoint, sizeof(zp_endpoint));
+  assert(zp_mock != nullptr);
+  std::string raw_locator(zp_endpoint);
+  assert(raw_locator.rfind("zenoh://", 0) == 0);
+  raw_locator.replace(0, 8, "tcp/");
+  {
+    auto zp_robot = doso::RobotClient::connect(raw_locator, "", 5000, "", "doso/cpp-custom");
+    assert(zp_robot.is_zenoh());
+    assert(zp_robot.zenoh_prefix() == "doso/cpp-custom");
+    zp_robot.ping();
+    zp_robot.reconnect();
+    zp_robot.ping();
+  }
+  stop_fn(zp_mock);
   std::cout << "C++17 RobotClient Zenoh smoke test passed: " << z_endpoint << '\n';
   return 0;
 }

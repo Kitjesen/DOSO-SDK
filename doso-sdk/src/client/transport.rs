@@ -73,6 +73,36 @@ pub(crate) enum EndpointSpec {
 }
 
 impl EndpointSpec {
+    pub(crate) fn raw_uses_tls(raw: &str) -> bool {
+        let s = raw.trim();
+        if s.starts_with("https://")
+            || s.starts_with("zenoh+tls://")
+            || s.starts_with("zenoh+quic://")
+        {
+            return true;
+        }
+        if s.starts_with("tls/") || s.starts_with("quic/") {
+            let mut entries = s.split(',').map(str::trim).filter(|e| !e.is_empty());
+            let mut saw_any = false;
+            for entry in entries.by_ref() {
+                saw_any = true;
+                if !(entry.starts_with("tls/") || entry.starts_with("quic/")) {
+                    return false;
+                }
+            }
+            return saw_any;
+        }
+        false
+    }
+
+    pub(crate) fn matches_target(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Zenoh(a), Self::Zenoh(b)) => a == b,
+            (Self::Grpc(a), Self::Grpc(b)) => a.uri() == b.uri(),
+            _ => false,
+        }
+    }
+
     pub(crate) fn parse(
         raw: &str,
         timeout: Duration,
@@ -86,13 +116,19 @@ impl EndpointSpec {
                 if cert.is_empty() {
                     return Err(Error::invalid("TLS CA certificate must not be empty"));
                 }
-                let uses_tls = ep
-                    .connect
-                    .iter()
-                    .any(|c| c.starts_with("tls/") || c.starts_with("quic/"));
-                if !uses_tls {
+                let all_tls = !ep.connect.is_empty()
+                    && ep
+                        .connect
+                        .iter()
+                        .all(|c| c.starts_with("tls/") || c.starts_with("quic/"));
+                if !all_tls {
                     return Err(Error::invalid(
-                        "TLS CA certificate requires an https, zenoh+tls, or zenoh+quic endpoint",
+                        "TLS CA certificate requires every endpoint to use https, zenoh+tls, or zenoh+quic",
+                    ));
+                }
+                if ep.connect.iter().any(|c| locator_disables_tls_verify(c)) {
+                    return Err(Error::invalid(
+                        "TLS locator must not disable verify_name_on_connect when a CA certificate is set",
                     ));
                 }
                 ep.tls_ca_pem = Some(cert.to_vec());
@@ -145,4 +181,17 @@ impl EndpointSpec {
             }
         }
     }
+}
+
+fn locator_disables_tls_verify(locator: &str) -> bool {
+    let Some((_, cfg)) = locator.split_once('#') else {
+        return false;
+    };
+    cfg.split([';', '&']).any(|kv| {
+        let Some((k, v)) = kv.split_once('=') else {
+            return false;
+        };
+        k.trim().eq_ignore_ascii_case("verify_name_on_connect")
+            && v.trim().eq_ignore_ascii_case("false")
+    })
 }

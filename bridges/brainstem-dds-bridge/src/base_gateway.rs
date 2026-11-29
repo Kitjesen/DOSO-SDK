@@ -3789,8 +3789,9 @@ mod tests {
             listen: vec![format!("tcp/127.0.0.1:{port}")],
             prefix: "doso/gw_test".to_owned(),
             scouting_multicast: false,
-            shm_enabled: true,
+            shm_enabled: false,
             api_key: None,
+            ..Default::default()
         };
         let zh = spawn_zenoh_base_gateway(
             BaseGatewayService::new(gw_cfg),

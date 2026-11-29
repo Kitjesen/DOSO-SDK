@@ -14,6 +14,14 @@ typedef struct DosoLowLevel DosoLowLevel;
 typedef struct DosoTelemetry DosoTelemetry;
 typedef struct DosoMockServer DosoMockServer;
 
+typedef struct DosoConnectOptions {
+  const char* api_key;      /* optional, NULL or empty for none */
+  const char* tls_ca_pem;   /* optional PEM CA bundle, NULL or empty for none */
+  const char* zenoh_prefix; /* optional Zenoh keyspace prefix, NULL or empty for URI/default */
+  uint32_t timeout_ms;      /* 0 for default (10000 ms) */
+  uint32_t _pad;
+} DosoConnectOptions;
+
 typedef struct DosoCapabilities {
   uint8_t motion;
   uint8_t low_level;
@@ -123,9 +131,12 @@ size_t doso_last_error(char* buf, size_t cap);
 DosoRobot* doso_robot_connect(const char* endpoint, const char* api_key, uint32_t timeout_ms);
 DosoRobot* doso_robot_connect_with_tls(const char* endpoint, const char* api_key,
                                        uint32_t timeout_ms, const char* tls_ca_pem);
+DosoRobot* doso_robot_connect_ex(const char* endpoint, const DosoConnectOptions* options);
 int32_t doso_robot_reconnect(DosoRobot* robot);
 void doso_robot_free(DosoRobot* robot);
 int32_t doso_robot_ping(const DosoRobot* robot);
+int32_t doso_robot_is_zenoh(const DosoRobot* robot);
+size_t doso_robot_zenoh_prefix(const DosoRobot* robot, char* buf, size_t cap);
 size_t doso_robot_id(const DosoRobot* robot, char* buf, size_t cap);
 size_t doso_firmware_version(const DosoRobot* robot, char* buf, size_t cap);
 size_t doso_robot_version(const DosoRobot* robot, char* buf, size_t cap);
@@ -223,6 +234,9 @@ int32_t doso_voice_chat_json(const DosoRobot* robot, const char* text, const cha
 /* Optional test mock servers (available when built with `test-mock` feature). */
 DosoMockServer* doso_test_mock_server_start(char* endpoint_buf, size_t endpoint_cap);
 DosoMockServer* doso_test_mock_zenoh_server_start(char* endpoint_buf, size_t endpoint_cap);
+DosoMockServer* doso_test_mock_zenoh_server_start_with_prefix(const char* prefix,
+                                                              char* endpoint_buf,
+                                                              size_t endpoint_cap);
 uint64_t doso_test_mock_server_writes(const DosoMockServer* server);
 void doso_test_mock_server_stop(DosoMockServer* server);
 

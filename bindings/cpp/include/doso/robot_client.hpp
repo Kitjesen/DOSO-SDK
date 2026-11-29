@@ -150,9 +150,12 @@ class FfiApi {
   decltype(&doso_last_error) last_error{};
   decltype(&doso_robot_connect) robot_connect{};
   decltype(&doso_robot_connect_with_tls) robot_connect_with_tls{};
+  decltype(&doso_robot_connect_ex) robot_connect_ex{};
   decltype(&doso_robot_reconnect) robot_reconnect{};
   decltype(&doso_robot_free) robot_free{};
   decltype(&doso_robot_ping) robot_ping{};
+  decltype(&doso_robot_is_zenoh) robot_is_zenoh{};
+  decltype(&doso_robot_zenoh_prefix) robot_zenoh_prefix{};
   decltype(&doso_robot_id) robot_id{};
   decltype(&doso_firmware_version) firmware_version{};
   decltype(&doso_robot_version) robot_version{};
@@ -325,9 +328,12 @@ class FfiApi {
     load(last_error, "doso_last_error");
     load(robot_connect, "doso_robot_connect");
     load(robot_connect_with_tls, "doso_robot_connect_with_tls");
+    load(robot_connect_ex, "doso_robot_connect_ex");
     load(robot_reconnect, "doso_robot_reconnect");
     load(robot_free, "doso_robot_free");
     load(robot_ping, "doso_robot_ping");
+    load(robot_is_zenoh, "doso_robot_is_zenoh");
+    load(robot_zenoh_prefix, "doso_robot_zenoh_prefix");
     load(robot_id, "doso_robot_id");
     load(firmware_version, "doso_firmware_version");
     load(robot_version, "doso_robot_version");
@@ -893,12 +899,23 @@ class VoiceClient {
 class RobotClient {
  public:
   static RobotClient connect(const std::string& endpoint, const std::string& api_key = "",
-                             uint32_t timeout_ms = 10000, const std::string& tls_ca_pem = "") {
+                             uint32_t timeout_ms = 10000, const std::string& tls_ca_pem = "",
+                             const std::string& zenoh_prefix = "") {
     const auto& api = detail::FfiApi::instance();
-    DosoRobot* raw = tls_ca_pem.empty()
-                         ? api.robot_connect(endpoint.c_str(), api_key.c_str(), timeout_ms)
-                         : api.robot_connect_with_tls(endpoint.c_str(), api_key.c_str(), timeout_ms,
-                                                      tls_ca_pem.c_str());
+    DosoRobot* raw = nullptr;
+    if (!zenoh_prefix.empty()) {
+      DosoConnectOptions opts{};
+      opts.api_key = api_key.empty() ? nullptr : api_key.c_str();
+      opts.tls_ca_pem = tls_ca_pem.empty() ? nullptr : tls_ca_pem.c_str();
+      opts.zenoh_prefix = zenoh_prefix.c_str();
+      opts.timeout_ms = timeout_ms;
+      raw = api.robot_connect_ex(endpoint.c_str(), &opts);
+    } else if (!tls_ca_pem.empty()) {
+      raw = api.robot_connect_with_tls(endpoint.c_str(), api_key.c_str(), timeout_ms,
+                                       tls_ca_pem.c_str());
+    } else {
+      raw = api.robot_connect(endpoint.c_str(), api_key.c_str(), timeout_ms);
+    }
     if (!raw) api.throw_last("RobotClient::connect failed");
     return RobotClient(raw);
   }
@@ -924,6 +941,12 @@ class RobotClient {
 
   void ping() const {
     detail::check(detail::FfiApi::instance().robot_ping(handle_), "ping failed");
+  }
+  bool is_zenoh() const {
+    return detail::FfiApi::instance().robot_is_zenoh(handle_) == 1;
+  }
+  std::string zenoh_prefix() const {
+    return detail::read_str(detail::FfiApi::instance().robot_zenoh_prefix, handle_);
   }
   std::string robot_id() const {
     return detail::read_str(detail::FfiApi::instance().robot_id, handle_);

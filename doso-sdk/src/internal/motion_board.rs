@@ -721,6 +721,11 @@ mod tests {
             assert_eq!(error.kind, ErrorKind::InvalidInput);
         }
     }
+}
+
+#[cfg(all(test, feature = "server"))]
+mod server_tests {
+    use super::*;
 
     struct MockRobotControl {
         played: std::sync::Mutex<Vec<String>>,
