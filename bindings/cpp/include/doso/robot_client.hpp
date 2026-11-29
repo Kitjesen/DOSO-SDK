@@ -91,6 +91,11 @@ struct BodyControlStatus {
   uint64_t rejected_count{0};
 };
 
+enum class SpeedMode : int32_t {
+  Normal = DOSO_SPEED_MODE_NORMAL,
+  High = DOSO_SPEED_MODE_HIGH,
+};
+
 struct BodyHeightStatus {
   bool supported{false};
   double current_height_m{0.0};
@@ -166,6 +171,8 @@ class FfiApi {
   decltype(&doso_sport_current_profile) sport_current_profile{};
   decltype(&doso_sport_list_profiles) sport_list_profiles{};
   decltype(&doso_sport_list_gestures) sport_list_gestures{};
+  decltype(&doso_sport_speed_mode) sport_speed_mode{};
+  decltype(&doso_sport_set_speed_mode) sport_set_speed_mode{};
   decltype(&doso_sport_body_height_status) sport_body_height_status{};
   decltype(&doso_sport_set_body_height) sport_set_body_height{};
   decltype(&doso_sport_recovery_status_json) sport_recovery_status_json{};
@@ -335,6 +342,8 @@ class FfiApi {
     load(sport_current_profile, "doso_sport_current_profile");
     load(sport_list_profiles, "doso_sport_list_profiles");
     load(sport_list_gestures, "doso_sport_list_gestures");
+    load(sport_speed_mode, "doso_sport_speed_mode");
+    load(sport_set_speed_mode, "doso_sport_set_speed_mode");
     load(sport_body_height_status, "doso_sport_body_height_status");
     load(sport_set_body_height, "doso_sport_set_body_height");
     load(sport_recovery_status_json, "doso_sport_recovery_status_json");
@@ -684,6 +693,18 @@ class SportClient {
     detail::check(detail::FfiApi::instance().sport_list_gestures(robot_, buf, sizeof(buf)),
                   "list_gestures failed");
     return detail::split_lines(std::string(buf));
+  }
+  SpeedMode speed_mode() const {
+    int32_t raw = DOSO_SPEED_MODE_NORMAL;
+    detail::check(detail::FfiApi::instance().sport_speed_mode(robot_, &raw),
+                  "speed_mode failed");
+    return static_cast<SpeedMode>(raw);
+  }
+  SpeedMode set_speed_mode(SpeedMode mode) const {
+    int32_t raw = static_cast<int32_t>(mode);
+    detail::check(detail::FfiApi::instance().sport_set_speed_mode(robot_, raw, &raw),
+                  "set_speed_mode failed");
+    return static_cast<SpeedMode>(raw);
   }
   BodyHeightStatus body_height_status() const {
     DosoBodyHeightStatus raw{};

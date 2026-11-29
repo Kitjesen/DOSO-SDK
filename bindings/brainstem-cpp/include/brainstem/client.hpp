@@ -56,8 +56,13 @@ class Client final {
   Response<MotorStatus> getMotorStatus();
   Response<Voltage> getVoltage();
   Response<ProfileInfo> getProfile();
-  // The server requires Grounded. A successful request is not a later readback.
+  // Supported while grounded, standing, or zero-velocity walking (Brainstem v0.0.6+).
+  // A successful request is not a later readback.
   Response<ProfileInfo> switchProfile(const std::string &name);
+  Response<BodyHeightStatus> getBodyHeightStatus();
+  Response<BodyHeightStatus> setBodyHeight(double height_m);
+  Response<SpeedMode> getSpeedMode();
+  Result setSpeedMode(SpeedMode mode);
   Result startTelemetry(TelemetryOptions options = {});
   void stopTelemetry() noexcept;
   [[nodiscard]] TelemetrySnapshot telemetry() const;

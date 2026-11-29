@@ -7,8 +7,16 @@ import json
 import os
 import sys
 from dataclasses import dataclass
+from enum import IntEnum
 from pathlib import Path
 from typing import Iterable, List, Optional, Tuple
+
+
+class SpeedMode(IntEnum):
+    """Locomotion speed mode (`NORMAL` uses policy limits; `HIGH` up to 2.5 m/s)."""
+
+    NORMAL = 0
+    HIGH = 1
 
 
 class DosoError(RuntimeError):
@@ -441,6 +449,18 @@ def _lib() -> ctypes.CDLL:
     ]
     lib.doso_sport_control_status.restype = ctypes.c_int32
 
+    lib.doso_sport_speed_mode.argtypes = [
+        ctypes.c_void_p,
+        ctypes.POINTER(ctypes.c_int32),
+    ]
+    lib.doso_sport_speed_mode.restype = ctypes.c_int32
+    lib.doso_sport_set_speed_mode.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_int32,
+        ctypes.POINTER(ctypes.c_int32),
+    ]
+    lib.doso_sport_set_speed_mode.restype = ctypes.c_int32
+
     lib.doso_sport_body_height_status.argtypes = [
         ctypes.c_void_p,
         ctypes.POINTER(_CBodyHeightStatus),
@@ -868,6 +888,20 @@ class SportClient:
         _check(_lib().doso_sport_list_gestures(self._robot, buf, len(buf)))
         raw = buf.value.decode("utf-8", errors="replace")
         return [line for line in raw.splitlines() if line]
+
+    def speed_mode(self) -> SpeedMode:
+        raw = ctypes.c_int32(0)
+        _check(_lib().doso_sport_speed_mode(self._robot, ctypes.byref(raw)))
+        return SpeedMode(raw.value)
+
+    def set_speed_mode(self, mode: int) -> SpeedMode:
+        raw = ctypes.c_int32(0)
+        _check(
+            _lib().doso_sport_set_speed_mode(
+                self._robot, int(mode), ctypes.byref(raw)
+            )
+        )
+        return SpeedMode(raw.value)
 
     def body_height_status(self) -> BodyHeightStatus:
         raw = _CBodyHeightStatus()

@@ -66,6 +66,20 @@ message SwitchProfileRequest {
   string name = 2;
 }
 
+enum SpeedMode {
+  SPEED_MODE_NORMAL = 0;
+  SPEED_MODE_HIGH = 1;
+}
+
+message SpeedModeStatus {
+  SpeedMode mode = 1;
+}
+
+message SetSpeedModeRequest {
+  Command command = 1;
+  SpeedMode mode = 2;
+}
+
 message VelocitySample {
   Vector3 linear_m_s = 1;
   Vector3 angular_rad_s = 2;

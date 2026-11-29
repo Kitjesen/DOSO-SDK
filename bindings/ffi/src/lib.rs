@@ -614,6 +614,39 @@ pub unsafe extern "C" fn doso_sport_clear_joint_fault(
     })
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn doso_sport_speed_mode(robot: *const DosoRobot, out_mode: *mut i32) -> i32 {
+    ffi_status(|| {
+        let robot = robot.as_ref().ok_or("robot handle is null")?;
+        let out = out_mode.as_mut().ok_or("out_mode pointer is null")?;
+        let mode = runtime()
+            .block_on(robot.client.sport().speed_mode())
+            .map_err(map_sdk_err)?;
+        *out = mode as i32;
+        Ok(())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn doso_sport_set_speed_mode(
+    robot: *const DosoRobot,
+    mode: i32,
+    out_mode: *mut i32,
+) -> i32 {
+    ffi_status(|| {
+        let robot = robot.as_ref().ok_or("robot handle is null")?;
+        let speed_mode = doso_sdk::SpeedMode::try_from(mode)
+            .map_err(|_| format!("invalid speed mode {mode}"))?;
+        let confirmed = runtime()
+            .block_on(robot.client.sport().set_speed_mode(speed_mode, None))
+            .map_err(map_sdk_err)?;
+        if let Some(out) = out_mode.as_mut() {
+            *out = confirmed as i32;
+        }
+        Ok(())
+    })
+}
+
 fn map_body_height_status(s: doso_sdk::BodyHeightStatus) -> DosoBodyHeightStatus {
     DosoBodyHeightStatus {
         supported: u8::from(s.supported),
@@ -1671,7 +1704,7 @@ pub unsafe extern "C" fn doso_voice_chat_json(
 mod mock_server {
     use super::*;
     use doso_sdk::rpc;
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
     use tokio::net::TcpListener;
     use tokio::sync::{mpsc, oneshot};
     use tokio_stream::wrappers::{ReceiverStream, TcpListenerStream};
@@ -1680,6 +1713,7 @@ mod mock_server {
     #[derive(Clone, Default)]
     struct MockSvc {
         writes: Arc<AtomicU64>,
+        speed_mode: Arc<AtomicI32>,
     }
 
     impl MockSvc {
@@ -1958,17 +1992,36 @@ mod mock_server {
                 self.ok_receipt(req.into_inner().command, "profile"),
             ))
         }
+        async fn speed_mode(
+            &self,
+            _: Request<rpc::Empty>,
+        ) -> Result<Response<rpc::SpeedModeStatus>, Status> {
+            Ok(Response::new(rpc::SpeedModeStatus {
+                mode: self.speed_mode.load(Ordering::Relaxed),
+            }))
+        }
+        async fn set_speed_mode(
+            &self,
+            req: Request<rpc::SetSpeedModeRequest>,
+        ) -> Result<Response<rpc::SpeedModeStatus>, Status> {
+            let inner = req.into_inner();
+            let mode = rpc::SpeedMode::try_from(inner.mode)
+                .map_err(|_| Status::invalid_argument("invalid speed mode"))?;
+            self.speed_mode.store(mode as i32, Ordering::Relaxed);
+            self.writes.fetch_add(1, Ordering::Relaxed);
+            Ok(Response::new(rpc::SpeedModeStatus { mode: mode as i32 }))
+        }
         async fn body_height_status(
             &self,
             _: Request<rpc::Empty>,
         ) -> Result<Response<rpc::BodyHeightStatus>, Status> {
             Ok(Response::new(rpc::BodyHeightStatus {
                 supported: true,
-                current_height_m: 0.375,
-                target_height_m: 0.375,
-                min_height_m: 0.25,
-                max_height_m: 0.50,
-                rate_mps: 0.05,
+                current_height_m: 0.44057,
+                target_height_m: 0.44057,
+                min_height_m: 0.15,
+                max_height_m: 0.44057,
+                rate_mps: 0.12,
             }))
         }
         async fn set_body_height(
@@ -1976,7 +2029,7 @@ mod mock_server {
             req: Request<rpc::SetBodyHeightRequest>,
         ) -> Result<Response<rpc::BodyHeightStatus>, Status> {
             let inner = req.into_inner();
-            if !inner.height_m.is_finite() || !(0.25..=0.50).contains(&inner.height_m) {
+            if !inner.height_m.is_finite() || !(0.15..=0.44057).contains(&inner.height_m) {
                 return Err(Status::invalid_argument(
                     "height_m is outside the active profile range",
                 ));
@@ -1986,9 +2039,9 @@ mod mock_server {
                 supported: true,
                 current_height_m: inner.height_m,
                 target_height_m: inner.height_m,
-                min_height_m: 0.25,
-                max_height_m: 0.50,
-                rate_mps: 0.05,
+                min_height_m: 0.15,
+                max_height_m: 0.44057,
+                rate_mps: 0.12,
             }))
         }
         async fn recovery_status(
@@ -2870,12 +2923,23 @@ mod tests {
             assert_eq!(doso_sport_play_gesture(robot, bow.as_ptr()), 0);
             assert_eq!(doso_sport_clear_motor_fault(robot), 0);
 
+            let mut speed = -1i32;
+            assert_eq!(doso_sport_speed_mode(robot, &mut speed), 0);
+            assert_eq!(speed, 0);
+            assert_eq!(doso_sport_set_speed_mode(robot, 1, &mut speed), 0);
+            assert_eq!(speed, 1);
+            assert_eq!(doso_sport_speed_mode(robot, &mut speed), 0);
+            assert_eq!(speed, 1);
+            assert_eq!(doso_sport_set_speed_mode(robot, 0, &mut speed), 0);
+            assert_eq!(speed, 0);
+            assert_ne!(doso_sport_set_speed_mode(robot, 99, ptr::null_mut()), 0);
+
             let mut bh = DosoBodyHeightStatus::default();
             assert_eq!(doso_sport_body_height_status(robot, &mut bh), 0);
             assert_eq!(bh.supported, 1);
-            assert!((bh.current_height_m - 0.375).abs() < 1e-6);
-            assert!((bh.min_height_m - 0.25).abs() < 1e-6);
-            assert!((bh.max_height_m - 0.50).abs() < 1e-6);
+            assert!((bh.current_height_m - 0.44057).abs() < 1e-6);
+            assert!((bh.min_height_m - 0.15).abs() < 1e-6);
+            assert!((bh.max_height_m - 0.44057).abs() < 1e-6);
             assert_eq!(doso_sport_set_body_height(robot, 0.42, &mut bh), 0);
             assert!((bh.target_height_m - 0.42).abs() < 1e-6);
             assert_ne!(doso_sport_set_body_height(robot, 0.99, ptr::null_mut()), 0);

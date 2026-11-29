@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from doso_sdk import DosoClient, DosoError, JointCmd, RobotClient
+from doso_sdk import DosoClient, DosoError, JointCmd, RobotClient, SpeedMode
 from doso_sdk.client import _lib
 
 
@@ -96,11 +96,22 @@ class PythonSdkTest(unittest.TestCase):
                 robot.sport().play_gesture("bow")
                 robot.sport().clear_motor_fault()
 
+                self.assertEqual(robot.sport().speed_mode(), SpeedMode.NORMAL)
+                self.assertEqual(
+                    robot.sport().set_speed_mode(SpeedMode.HIGH), SpeedMode.HIGH
+                )
+                self.assertEqual(robot.sport().speed_mode(), SpeedMode.HIGH)
+                self.assertEqual(
+                    robot.sport().set_speed_mode(SpeedMode.NORMAL), SpeedMode.NORMAL
+                )
+                with self.assertRaises(DosoError):
+                    robot.sport().set_speed_mode(99)
+
                 bh = robot.sport().body_height_status()
                 self.assertTrue(bh.supported)
-                self.assertAlmostEqual(bh.current_height_m, 0.375, places=5)
-                self.assertAlmostEqual(bh.min_height_m, 0.25, places=5)
-                self.assertAlmostEqual(bh.max_height_m, 0.50, places=5)
+                self.assertAlmostEqual(bh.current_height_m, 0.44057, places=5)
+                self.assertAlmostEqual(bh.min_height_m, 0.15, places=5)
+                self.assertAlmostEqual(bh.max_height_m, 0.44057, places=5)
                 bh2 = robot.sport().set_body_height(0.42)
                 self.assertTrue(bh2.supported)
                 self.assertAlmostEqual(bh2.target_height_m, 0.42, places=5)

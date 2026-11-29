@@ -144,6 +144,11 @@ int32_t doso_sport_control_status(const DosoRobot* robot, DosoBodyControlStatus*
 int32_t doso_sport_current_profile(const DosoRobot* robot, char* buf, size_t cap);
 int32_t doso_sport_list_profiles(const DosoRobot* robot, char* buf, size_t cap);
 int32_t doso_sport_list_gestures(const DosoRobot* robot, char* buf, size_t cap);
+#define DOSO_SPEED_MODE_NORMAL 0
+#define DOSO_SPEED_MODE_HIGH 1
+
+int32_t doso_sport_speed_mode(const DosoRobot* robot, int32_t* out_mode);
+int32_t doso_sport_set_speed_mode(const DosoRobot* robot, int32_t mode, int32_t* out_mode);
 int32_t doso_sport_body_height_status(const DosoRobot* robot, DosoBodyHeightStatus* out_status);
 int32_t doso_sport_set_body_height(const DosoRobot* robot, double height_m,
                                    DosoBodyHeightStatus* out_status);

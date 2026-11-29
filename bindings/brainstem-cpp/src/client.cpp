@@ -1107,6 +1107,80 @@ Response<ProfileInfo> Client::switchProfile(const std::string &name) {
   return {{true, true, true, false, impl_->last_state, {}}, std::move(profile)};
 }
 
+Response<BodyHeightStatus> Client::getBodyHeightStatus() {
+  google::protobuf::Empty request;
+  api::v1::BodyHeightStatus response;
+  grpc::ClientContext context;
+  impl_->setDeadline(context);
+  const grpc::Status status = impl_->stub->GetBodyHeightStatus(&context, request, &response);
+  if (!status.ok()) {
+    return {withCachedState(rpcFailure(status, "GetBodyHeightStatus"), impl_->last_state), {}};
+  }
+  BodyHeightStatus height;
+  height.supported = response.supported();
+  height.current_height_m = response.current_height_m();
+  height.target_height_m = response.target_height_m();
+  height.min_height_m = response.min_height_m();
+  height.max_height_m = response.max_height_m();
+  height.rate_mps = response.rate_mps();
+  return {{true, true, false, false, impl_->last_state, {}}, height};
+}
+
+Response<BodyHeightStatus> Client::setBodyHeight(double height_m) {
+  if (!std::isfinite(height_m)) {
+    Result failure;
+    failure.state = impl_->last_state;
+    failure.state.reason = "invalid_body_height";
+    failure.error = failure.state.reason;
+    return {failure, {}};
+  }
+  api::v1::BodyHeightCommand request;
+  request.set_height_m(height_m);
+  api::v1::BodyHeightStatus response;
+  grpc::ClientContext context;
+  impl_->setDeadline(context);
+  const grpc::Status status = impl_->stub->SetBodyHeight(&context, request, &response);
+  if (!status.ok()) {
+    return {withCachedState(rpcFailure(status, "SetBodyHeight"), impl_->last_state), {}};
+  }
+  BodyHeightStatus height;
+  height.supported = response.supported();
+  height.current_height_m = response.current_height_m();
+  height.target_height_m = response.target_height_m();
+  height.min_height_m = response.min_height_m();
+  height.max_height_m = response.max_height_m();
+  height.rate_mps = response.rate_mps();
+  return {{true, true, true, false, impl_->last_state, {}}, height};
+}
+
+Response<SpeedMode> Client::getSpeedMode() {
+  google::protobuf::Empty request;
+  api::v1::SpeedModeRequest response;
+  grpc::ClientContext context;
+  impl_->setDeadline(context);
+  const grpc::Status status = impl_->stub->GetSpeedMode(&context, request, &response);
+  if (!status.ok()) {
+    return {withCachedState(rpcFailure(status, "GetSpeedMode"), impl_->last_state), SpeedMode::Normal};
+  }
+  const SpeedMode mode = response.mode() == api::v1::SPEED_MODE_HIGH ? SpeedMode::High : SpeedMode::Normal;
+  return {{true, true, false, false, impl_->last_state, {}}, mode};
+}
+
+Result Client::setSpeedMode(SpeedMode mode) {
+  api::v1::SpeedModeRequest request;
+  request.set_mode(mode == SpeedMode::High ? api::v1::SPEED_MODE_HIGH : api::v1::SPEED_MODE_NORMAL);
+  google::protobuf::Empty response;
+  grpc::ClientContext context;
+  impl_->setDeadline(context);
+  const grpc::Status status = impl_->stub->SetSpeedMode(&context, request, &response);
+  if (!status.ok()) {
+    Result failure = withCachedState(rpcFailure(status, "SetSpeedMode"), impl_->last_state);
+    impl_->last_state = failure.state;
+    return failure;
+  }
+  return {true, true, true, false, impl_->last_state, {}};
+}
+
 Result Client::startTelemetry(TelemetryOptions options) {
   if (!impl_) {
     Result failure;

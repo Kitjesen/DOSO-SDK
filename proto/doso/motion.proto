@@ -18,6 +18,8 @@ service Motion {
   rpc PlayGesture(PlayGestureRequest) returns (Receipt);
   rpc Profile(Empty) returns (ProfileInfo);
   rpc SwitchProfile(SwitchProfileRequest) returns (Receipt);
+  rpc SpeedMode(Empty) returns (SpeedModeStatus);
+  rpc SetSpeedMode(SetSpeedModeRequest) returns (SpeedModeStatus);
   rpc BodyHeightStatus(Empty) returns (.doso.v1.BodyHeightStatus);
   rpc SetBodyHeight(SetBodyHeightRequest) returns (.doso.v1.BodyHeightStatus);
   rpc RecoveryStatus(Empty) returns (.doso.v1.RecoveryStatus);

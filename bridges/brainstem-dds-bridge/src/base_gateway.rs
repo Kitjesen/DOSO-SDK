@@ -1376,6 +1376,50 @@ impl doso::motion_server::Motion for BaseGatewayService {
         Ok(Response::new(Self::receipt(req_id, "profile_switched")))
     }
 
+    async fn speed_mode(
+        &self,
+        request: Request<doso::Empty>,
+    ) -> std::result::Result<Response<doso::SpeedModeStatus>, Status> {
+        self.check_auth(&request)?;
+        let mb = self.client().await?;
+        let mode = mb.speed_mode().await.map_err(map_sdk_err)?;
+        let mapped = match mode {
+            mb::SpeedMode::Normal => doso::SpeedMode::Normal,
+            mb::SpeedMode::High => doso::SpeedMode::High,
+        };
+        Ok(Response::new(doso::SpeedModeStatus {
+            mode: mapped as i32,
+        }))
+    }
+
+    async fn set_speed_mode(
+        &self,
+        request: Request<doso::SetSpeedModeRequest>,
+    ) -> std::result::Result<Response<doso::SpeedModeStatus>, Status> {
+        self.check_auth(&request)?;
+        let req = request.into_inner();
+        let cmd = req
+            .command
+            .ok_or_else(|| Status::invalid_argument("command is required"))?;
+        let _ = Self::require_command(&cmd)?;
+        let mode = doso::SpeedMode::try_from(req.mode)
+            .map_err(|_| Status::invalid_argument(format!("unknown speed mode {}", req.mode)))?;
+        let mb_mode = match mode {
+            doso::SpeedMode::Normal => mb::SpeedMode::Normal,
+            doso::SpeedMode::High => mb::SpeedMode::High,
+        };
+        let mb = self.client().await?;
+        mb.set_speed_mode(mb_mode).await.map_err(map_sdk_err)?;
+        let confirmed = mb.speed_mode().await.map_err(map_sdk_err)?;
+        let mapped = match confirmed {
+            mb::SpeedMode::Normal => doso::SpeedMode::Normal,
+            mb::SpeedMode::High => doso::SpeedMode::High,
+        };
+        Ok(Response::new(doso::SpeedModeStatus {
+            mode: mapped as i32,
+        }))
+    }
+
     async fn body_height_status(
         &self,
         request: Request<doso::Empty>,
@@ -2580,6 +2624,7 @@ mod tests {
         ext_events: StdMutex<Vec<String>>,
         ext_frames: Arc<StdMutex<Vec<mb::ExternalFrame>>>,
         profile: StdMutex<String>,
+        speed_mode: StdMutex<i32>,
     }
 
     #[tonic::async_trait]
@@ -2679,16 +2724,24 @@ mod tests {
 
         async fn set_speed_mode(
             &self,
-            _: Request<mb::SpeedModeRequest>,
+            request: Request<mb::SpeedModeRequest>,
         ) -> std::result::Result<Response<()>, Status> {
-            Err(Status::unimplemented("unused"))
+            let mode = request.into_inner().mode;
+            *self.speed_mode.lock().unwrap() = mode;
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("set_speed_mode:{mode}"));
+            Ok(Response::new(()))
         }
 
         async fn get_speed_mode(
             &self,
             _: Request<()>,
         ) -> std::result::Result<Response<mb::SpeedModeRequest>, Status> {
-            Err(Status::unimplemented("unused"))
+            Ok(Response::new(mb::SpeedModeRequest {
+                mode: *self.speed_mode.lock().unwrap(),
+            }))
         }
 
         async fn tick(&self, _: Request<()>) -> std::result::Result<Response<mb::History>, Status> {
@@ -3167,6 +3220,30 @@ mod tests {
         robot.sport().enable_motors(None).await.unwrap();
         robot.sport().stand_up(None).await.unwrap();
         robot.sport().switch_profile("cts_v39", None).await.unwrap();
+        assert_eq!(
+            robot.sport().speed_mode().await.unwrap(),
+            doso::SpeedMode::Normal
+        );
+        assert_eq!(
+            robot
+                .sport()
+                .set_speed_mode(doso::SpeedMode::High, None)
+                .await
+                .unwrap(),
+            doso::SpeedMode::High
+        );
+        assert_eq!(
+            robot.sport().speed_mode().await.unwrap(),
+            doso::SpeedMode::High
+        );
+        assert_eq!(
+            robot
+                .sport()
+                .set_speed_mode(doso::SpeedMode::Normal, None)
+                .await
+                .unwrap(),
+            doso::SpeedMode::Normal
+        );
         let gestures = robot.sport().list_gestures().await.unwrap();
         assert_eq!(gestures.gestures[0].name, "bow");
         robot.sport().play_gesture("bow", None).await.unwrap();

@@ -163,6 +163,20 @@ struct ProfileInfo {
   std::string current_description;
 };
 
+enum class SpeedMode : std::int32_t {
+  Normal = 0,
+  High = 1,
+};
+
+struct BodyHeightStatus {
+  bool supported{false};
+  double current_height_m{0.0};
+  double target_height_m{0.0};
+  double min_height_m{0.0};
+  double max_height_m{0.0};
+  double rate_mps{0.0};
+};
+
 struct ControlState {
   bool connected{false};
   bool motion_ready{false};

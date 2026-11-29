@@ -1155,6 +1155,20 @@ mod tests {
             Err(Status::unimplemented("unused"))
         }
 
+        async fn speed_mode(
+            &self,
+            _: Request<rpc::Empty>,
+        ) -> std::result::Result<Response<rpc::SpeedModeStatus>, Status> {
+            Err(Status::unimplemented("unused"))
+        }
+
+        async fn set_speed_mode(
+            &self,
+            _: Request<rpc::SetSpeedModeRequest>,
+        ) -> std::result::Result<Response<rpc::SpeedModeStatus>, Status> {
+            Err(Status::unimplemented("unused"))
+        }
+
         async fn body_height_status(
             &self,
             _: Request<rpc::Empty>,

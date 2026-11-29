@@ -88,9 +88,14 @@ int main() {
   robot.sport().play_gesture("bow");
   robot.sport().clear_motor_fault();
 
+  assert(robot.sport().speed_mode() == doso::SpeedMode::Normal);
+  assert(robot.sport().set_speed_mode(doso::SpeedMode::High) == doso::SpeedMode::High);
+  assert(robot.sport().speed_mode() == doso::SpeedMode::High);
+  assert(robot.sport().set_speed_mode(doso::SpeedMode::Normal) == doso::SpeedMode::Normal);
+
   const auto bh0 = robot.sport().body_height_status();
   assert(bh0.supported);
-  assert(std::abs(bh0.current_height_m - 0.375) < 1e-6);
+  assert(std::abs(bh0.current_height_m - 0.44057) < 1e-6);
   const auto bh1 = robot.sport().set_body_height(0.42);
   assert(bh1.supported && std::abs(bh1.target_height_m - 0.42) < 1e-6);
   const std::string rec_st = robot.sport().recovery_status_json();

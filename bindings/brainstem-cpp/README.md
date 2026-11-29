@@ -322,25 +322,29 @@ guarded by the Server and succeeds only while the body is grounded.
 - Managed streams do not reconnect silently. If `active` becomes false, call
   `startTelemetry()` again with the desired selection; cached freshness remains
   explicit.
-- Speed-mode RPCs (`GetSpeedMode`/`SetSpeedMode`) currently return
-  `UNIMPLEMENTED` on the Server; `ListGestures`/`PlayGesture` are implemented
-  on `brainstem_api` 2.4 Servers via Rust/native RPC.
-- `RobotRecovery` stays disabled in `brainstem.env` (`THUNDER_RECOVERY_MODEL_CONFIG` unset) until recovery model acceptance completes; `RobotExternalControl` is implemented in Brainstem `v0.0.1` (`HardwareExternal` + `RealJoint` 5-term MIT SafetyGate, pending live `192.168.66.64` deployment/acceptance).
-- `standUp()`, `sitDown()`, and `damp()` confirm RPC acceptance (with `damp()`
-  ramping to zeroed leg `Kp` / pure damping and converging to `Grounded`).
+- Speed-mode RPCs (`getSpeedMode()` / `setSpeedMode(SpeedMode)`) and body-height
+  RPCs (`getBodyHeightStatus()` / `setBodyHeight(height_m)`) are supported on
+  `doso-brainstem` servers (`height_th3f11`: `0.15–0.44057 m`, `0.12 m/s`,
+  normal speed limits `vx 1.5 / vy 0.6 / yaw 1.0`; `SpeedMode::High` up to `2.5 m/s`).
+- `ListGestures`/`PlayGesture` are implemented on `brainstem_api` servers via Rust/native RPC.
+- `RobotRecovery` and `RobotExternalControl` are mounted on `doso-brainstem` `:13145`.
+- `standUp()`, `sitDown()`, and `damp()` confirm RPC acceptance (in height mode,
+  `sitDown()` first rises smoothly to standard standing height `0.44057 m` before
+  sitting; `damp()` ramps to zeroed leg `Kp` / pure damping and converges to `Grounded`).
 - The client destructor performs a best-effort stop and may wait up to the
   configured RPC timeout when it still owns a lease.
 
 The SDK version is `0.6.0`; its bundled protocol contract is `brainstem_api`
 `v0.0.1` (`0.0.1`).
 
-## Controller profiles (0.6)
+## Controller profiles & body height (0.6+)
 
 `Client::getProfile()` returns the actual controller name and the available
 profiles/descriptions reported by `GetProfile`. `Client::switchProfile(name)`
-uses the existing `SwitchProfile` RPC; Brainstem requires Grounded. If this
-client owns a walking lease, it stops and releases before issuing the switch.
-It does not automatically sit or stand. The caller owns the landing/body
-transition and must separately call `getProfile()` to confirm the active
-controller before resuming walking. An RPC acknowledgment is not a later
-readback, nor proof that a named controller can climb a particular staircase.
+uses `SwitchProfile`: on `doso-brainstem v0.0.6+`, switching is supported while
+`Grounded`, `Standing` (smooth online handover), or zero-velocity `Walking`
+(rising to standard standing height automatically when leaving a crouched
+height mode). If this client owns a walking lease, it stops and releases before
+issuing the switch. Call `getProfile()` to confirm the active controller before
+resuming walking. Use `getBodyHeightStatus()` / `setBodyHeight(height_m)` in
+height mode and `getSpeedMode()` / `setSpeedMode(mode)` for speed-tier control.

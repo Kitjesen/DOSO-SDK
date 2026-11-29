@@ -14,7 +14,7 @@ impl Motion<'_> {
         )
     }
 
-    /// Switch while grounded, disabled and free of control ownership. Read profile afterwards.
+    /// Switch locomotion profile (supported while grounded, standing, or zero-velocity walking on Brainstem v0.0.6+). Read profile afterwards.
     pub async fn switch_profile(
         &self,
         name: &str,

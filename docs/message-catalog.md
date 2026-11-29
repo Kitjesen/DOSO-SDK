@@ -40,7 +40,9 @@
 | `SampleTime` | [common.proto](../proto/messages/common.proto) | 明确数据时间和时钟语义 | 公共时间格式；现有 `source_elapsed`、点云时间的含义仍按原合同解释，不能因新增类型冒充硬件采样时间 |
 | `RobotStatus`、`HealthStatus` | [system.proto](../proto/messages/system.proto) | 模式、就绪、健康、软硬件急停与原因 | `system().robot_status()` 已接模式、就绪和新鲜native软件急停；综合健康及硬件急停仍无统一来源，保持未知 |
 | `BodyControlStatus`、`BodyControlOwner` | [motion.proto](../proto/messages/motion.proto) | 身体、电机门、关键故障、源owner与lease状态 | `motion().control_status()` 直接读取Brainstem，只读且不申请控制；源无采样时间，不宣称硬件采样新鲜 |
-| `ProfileInfo`、`SwitchProfileRequest` | [motion.proto](../proto/messages/motion.proto) | 当前profile、可用名称及说明，带命令身份的切换请求 | profile只读透传Brainstem。switch_profile经native与driver执行，要求Grounded、电机关闭和释放控制，ACK后通过独立profile查询确认 |
+| `ProfileInfo`、`SwitchProfileRequest` | [motion.proto](../proto/doso/messages/motion.proto) | 当前profile、可用名称及说明，带命令身份的切换请求 | profile只读透传Brainstem。`doso-brainstem v0.0.6+` 支持 `Grounded`、`Standing`（在线平滑交接）与零速静止 `Walking` 下切换，ACK后通过独立profile查询确认 |
+| `SpeedMode`、`SpeedModeStatus`、`SetSpeedModeRequest` | [motion.proto](../proto/doso/messages/motion.proto) | 速度档位枚举（`NORMAL` / `HIGH`）、当前状态与切换请求 | 透传 Brainstem `GetSpeedMode`/`SetSpeedMode`：`NORMAL` 按策略 `command_limits` 限速，`HIGH` 放开至 `2.5 m/s` |
+| `BodyHeightStatus`、`SetBodyHeightRequest` | [motion.proto](../proto/doso/messages/motion.proto) | 机身高度状态（支持标记、当前/目标/上下限/速率）与目标高度请求 | 透传 Brainstem `GetBodyHeightStatus`/`SetBodyHeight`（`height_th3f11`：`0.15–0.44057 m`、`0.12 m/s`） |
 | `TeleopVelocity`、`TeleopRequest`、`TeleopReply` | [motion.proto](../proto/messages/motion.proto) | 机体 XY 速度 m/s、Z 轴角速度 rad/s、deadman、输入窗口与回执 | `motion().teleop()` 双向流已接 native operator session。`publish_velocity()` 不等逐条 ACK，输入携带固定过期窗口与递增序号；`send_velocity()` 可等待单条回执，`ingress_accepted` 表示 Gateway 队列接纳，`final_output_confirmed` 提供 hold/release 确认 |
 | `ReadinessState` | [system.proto](../proto/messages/system.proto) | 整体、数据、运动就绪及原因 | SDK 从现有 readiness 查询投影，不额外增加 RPC；缺失布尔值保持缺失 |
 | `ControlState` | [system.proto](../proto/messages/system.proto) | 权限空闲、owner/epoch、当前会话是否持权、hold、接收年龄与新鲜度 | 接原生 DDS `OperatorMotionStatus`。全局查询与流只读，Teleop反馈额外匹配会话身份。过期时available/held_by_client/holding缺失；available仅表示原生权限空闲，申请结果以ACK为准 |

@@ -28,8 +28,46 @@ class Profiles final : public brainstem::api::v1::RobotControl::Service {
     reply->set_current(request->name());
     return grpc::Status::OK; // Deliberately leave GetProfile reporting the old value.
   }
+  grpc::Status GetBodyHeightStatus(grpc::ServerContext *, const google::protobuf::Empty *,
+                                   brainstem::api::v1::BodyHeightStatus *reply) override {
+    reply->set_supported(true);
+    reply->set_current_height_m(height_m);
+    reply->set_target_height_m(height_m);
+    reply->set_min_height_m(0.15);
+    reply->set_max_height_m(0.44057);
+    reply->set_rate_mps(0.12);
+    return grpc::Status::OK;
+  }
+  grpc::Status SetBodyHeight(grpc::ServerContext *,
+                             const brainstem::api::v1::BodyHeightCommand *request,
+                             brainstem::api::v1::BodyHeightStatus *reply) override {
+    if (request->height_m() < 0.15 || request->height_m() > 0.44057) {
+      return {grpc::StatusCode::INVALID_ARGUMENT, "height out of range"};
+    }
+    height_m = request->height_m();
+    reply->set_supported(true);
+    reply->set_current_height_m(height_m);
+    reply->set_target_height_m(height_m);
+    reply->set_min_height_m(0.15);
+    reply->set_max_height_m(0.44057);
+    reply->set_rate_mps(0.12);
+    return grpc::Status::OK;
+  }
+  grpc::Status GetSpeedMode(grpc::ServerContext *, const google::protobuf::Empty *,
+                            brainstem::api::v1::SpeedModeRequest *reply) override {
+    reply->set_mode(speed_mode);
+    return grpc::Status::OK;
+  }
+  grpc::Status SetSpeedMode(grpc::ServerContext *,
+                            const brainstem::api::v1::SpeedModeRequest *request,
+                            google::protobuf::Empty *) override {
+    speed_mode = request->mode();
+    return grpc::Status::OK;
+  }
   std::string current{"walk"};
   bool grounded{false};
+  double height_m{0.44057};
+  brainstem::api::v1::SpeedMode speed_mode{brainstem::api::v1::SPEED_MODE_NORMAL};
   int reads{0}, switches{0};
 };
 
@@ -65,6 +103,17 @@ void profileRpcContract() {
   const int previous = service.switches;
   check(!client.switchProfile("").result.ok && service.switches == previous,
         "empty profile fails before sending an invalid command");
+  const auto bh0 = client.getBodyHeightStatus();
+  check(bh0.result.ok && bh0.value.supported && bh0.value.min_height_m == 0.15,
+        "read body height status");
+  const auto bh1 = client.setBodyHeight(0.30);
+  check(bh1.result.ok && bh1.value.target_height_m == 0.30, "set body height");
+  check(!client.setBodyHeight(0.99).result.ok, "reject out-of-range body height");
+  const auto sm0 = client.getSpeedMode();
+  check(sm0.result.ok && sm0.value == brainstem::SpeedMode::Normal, "default speed mode is normal");
+  check(client.setSpeedMode(brainstem::SpeedMode::High).ok, "set high speed mode");
+  const auto sm1 = client.getSpeedMode();
+  check(sm1.result.ok && sm1.value == brainstem::SpeedMode::High, "confirm high speed mode");
   server->Shutdown();
   server->Wait();
 }

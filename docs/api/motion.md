@@ -171,7 +171,7 @@ pub async fn switch_profile(&self, name: &str, request_id: Option<&str>)
     -> Result<CommandReceipt>
 ```
 
-请求切换到指定profile。`name`为执行端实际安装的非空名称，先通过 `profile()` 获取当前可用列表。DOSO硬件要求Grounded、电机输出关闭、操作者权限与Brainstem控制lease均已释放，没有校准、使能、关键故障或Recovery占用。
+请求切换到指定profile。`name`为执行端实际安装的非空名称（或槽位名 `flat` / `height` / `stairs`），先通过 `profile()` 获取当前可用列表。`doso-brainstem v0.0.6+` 支持在 `Grounded`、`Standing`（在线平滑交接）以及零速静止 `Walking` 下切模；运动中（速度非零）与 Recovery 期间禁止切模。切离体高模式且当前高度低于 `0.425 m` 时，引擎自动先平滑回升至标准站高 `0.44057 m` 再交接。
 
 该公共操作只提交profile切换，保持调用者已准备好的姿态和电机状态。坐下、失能、恢复使能及站起均由调用者显式提交。内部自动profile流程有独立的driver状态机负责其阶段推进，仅在入口电机明确已使能且本次流程关闭电机时恢复输出。入口已关闭时保持关闭，未知状态继续等待有效读回。
 
@@ -195,6 +195,17 @@ async fn switch_prepared_profile(
 
 示例运行前需已满足Grounded、电机关闭和控制权释放条件。以上接口的本地合同验证与设备现场验收分别记录。源码见[策略操作](../../src/motion/profile.rs)，Gateway复用共享body事务。
 
+## 速度档位
+
+### speed_mode / set_speed_mode
+
+```text
+pub async fn speed_mode(&self) -> Result<SpeedMode>
+pub async fn set_speed_mode(&self, mode: SpeedMode, request_id: Option<&str>) -> Result<SpeedMode>
+```
+
+查询或切换运动速度档位：`SpeedMode::Normal` 按当前激活策略的 `command_limits` 限速（如 `height_th3f11` 为 `vx 1.5 m/s`、`vy 0.6 m/s`、`yaw 1.0 rad/s`）；`SpeedMode::High` 放开至全局高速上限 `2.5 m/s`。源码见[速度档位](../../doso-sdk/src/motion/speed.rs)。
+
 ## 机身高度调节
 
 ### body_height_status / set_body_height
@@ -204,7 +215,7 @@ pub async fn body_height_status(&self) -> Result<BodyHeightStatus>
 pub async fn set_body_height(&self, height_m: f64, request_id: Option<&str>) -> Result<BodyHeightStatus>
 ```
 
-只读查询或设置机身目标高度（米）。调用 `set_body_height` 前需已切换至支持站高控制的策略（如 `height` / `single_frame_height_v2`），目标值须为有限数值且在 `[min_height_m, max_height_m]` 范围内（默认 `0.25–0.50 m`，限速 `0.05 m/s`）。源码见[高度调节](../../src/motion/height.rs)。
+只读查询或设置机身目标高度（米）。调用 `set_body_height` 前需已切换至支持站高控制的策略（`height` / `height_th3f11`），目标值须为有限数值且在 `[min_height_m, max_height_m]` 范围内（`height_th3f11` 默认 `0.15–0.44057 m`，升降速率 `0.12 m/s`）。在体高模式下执行 `sit_down` 时，机端会先平滑回升至标准站姿再自动落座。源码见[高度调节](../../doso-sdk/src/motion/height.rs)。
 
 ## 摔倒恢复
 

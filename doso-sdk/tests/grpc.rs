@@ -687,17 +687,34 @@ impl rpc::motion_server::Motion for Service {
         response.get_mut().stage = "damping_requested".into();
         Ok(response)
     }
+    async fn speed_mode(
+        &self,
+        _: Request<rpc::Empty>,
+    ) -> Result<Response<rpc::SpeedModeStatus>, Status> {
+        Ok(Response::new(rpc::SpeedModeStatus {
+            mode: rpc::SpeedMode::Normal as i32,
+        }))
+    }
+    async fn set_speed_mode(
+        &self,
+        request: Request<rpc::SetSpeedModeRequest>,
+    ) -> Result<Response<rpc::SpeedModeStatus>, Status> {
+        let req = request.into_inner();
+        let mode = rpc::SpeedMode::try_from(req.mode)
+            .map_err(|_| Status::invalid_argument("invalid speed mode"))?;
+        Ok(Response::new(rpc::SpeedModeStatus { mode: mode as i32 }))
+    }
     async fn body_height_status(
         &self,
         _: Request<rpc::Empty>,
     ) -> Result<Response<rpc::BodyHeightStatus>, Status> {
         Ok(Response::new(rpc::BodyHeightStatus {
             supported: true,
-            current_height_m: 0.375,
-            target_height_m: 0.375,
-            min_height_m: 0.25,
-            max_height_m: 0.50,
-            rate_mps: 0.05,
+            current_height_m: 0.44057,
+            target_height_m: 0.44057,
+            min_height_m: 0.15,
+            max_height_m: 0.44057,
+            rate_mps: 0.12,
         }))
     }
     async fn set_body_height(
@@ -709,9 +726,9 @@ impl rpc::motion_server::Motion for Service {
             supported: true,
             current_height_m: h,
             target_height_m: h,
-            min_height_m: 0.25,
-            max_height_m: 0.50,
-            rate_mps: 0.05,
+            min_height_m: 0.15,
+            max_height_m: 0.44057,
+            rate_mps: 0.12,
         }))
     }
     async fn recovery_status(

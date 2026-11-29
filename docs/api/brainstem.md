@@ -36,7 +36,8 @@ let status = robot.control_status().await?;
 | `list_gestures()` | 机端可用预设动作列表及预计时长 |
 | `voltage()` | 各电机母线电压 |
 | `motor_status()` | 电机在线、温度、位置、速度、力矩和故障 |
-| `speed_mode()` | 当前速度模式（未实现：机端当前返回 `UNIMPLEMENTED`） |
+| `speed_mode()` | 当前速度模式（`SPEED_MODE_NORMAL` / `SPEED_MODE_HIGH`） |
+| `body_height_status()` | 当前体高模式支持状态、当前/目标高度及允许区间 |
 | `listen_cms_state()` | `CmsState` 状态变更服务端流 |
 | `listen_imu()` | IMU 服务端流 |
 | `listen_joint()` | 关节服务端流 |
@@ -53,8 +54,9 @@ let status = robot.control_status().await?;
 | `damp()` | 触发解析式阻尼软急停（`Damp`），100ms 斜坡切入纯阻尼并在静止后收敛至 `Grounded` |
 | `play_gesture(name)` | 播放机端预设动作（非空名称校验；需站立态） |
 | `walk_checked(token, sequence, direction)` | 带租约和序号的机身速度命令 |
-| `switch_profile(name)` | 切换内置 Profile |
-| `set_speed_mode(mode)` | 设置速度模式（未实现：机端当前返回 `UNIMPLEMENTED`） |
+| `switch_profile(name)` | 切换内置 Profile（`v0.0.6+` 支持站立态与零速行走在线平滑切模，以及趴地切模） |
+| `set_body_height(height_m)` | 设置机身目标高度（米，需处于 `height` / `height_th3f11` 模式，`0.15–0.44057 m`） |
+| `set_speed_mode(mode)` | 设置速度模式（`Normal` 按策略 `command_limits` 限速；`High` 放开至 `2.5 m/s`） |
 | `clear_motor_fault(joint_ids)` | 清除指定或全部电机故障 |
 | `set_zero()` | 在 Brainstem 允许时保存当前位置零点 |
 

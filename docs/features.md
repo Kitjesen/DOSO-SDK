@@ -45,7 +45,7 @@ V1 本地控制与观测直接使用 `BrainstemClient → 13145`，不依赖 `50
 | --- | --- | --- | --- |
 | 站起、坐下 | `stand_up`、`sit_down` | native 仲裁 → lingtu-driver → Brainstem | 本地准入/ACK 已测；真机动作、与请求关联的动作完成及中途停止未验收 |
 | 电机输出门 | `enable_motors`、`disable_motors`、`control_status` | 同上，Brainstem 提供独立读回 | 本地拒绝、身份与映射已测；未执行现场使能/失能 |
-| Profile 查询与切换 | `profile`、`switch_profile` | Brainstem profile 事务，经 native/driver 仲裁 | 本地已测；要求 Grounded、电机关闭、释放控制。现场加载与失败恢复未验收 |
+| Profile 查询与切换 | `profile`、`switch_profile` | Brainstem profile 事务（`v0.0.6+` 支持站立态与零速行走在线平滑切模，以及趴地切模） | 本地已测；切离体高且低于 `0.425 m` 时引擎先平滑回升至标准站高 `0.44057 m` 再交接 |
 | 控制权申请与释放 | `claim_control`、Teleop `claim`/`release_control`/`close` | native operator session、driver lease | 本地已测拒绝、再申请、释放与断线清理；现场争抢和 lease 过期未验收 |
 | 当前控制权 | `control_state`、`watch_control_state`、Teleop `control_state` | native OperatorMotionStatus | 本地已测最多 50Hz 快照与过期未知；不是不丢失的逐次失权事件日志 |
 | 受控连续速度 | `teleop`、`publish_velocity`、`send_velocity` | 双向 gRPC → native 仲裁 → driver | 本地 50Hz 发布与独立 ACK 已测；机体系 XY m/s、yaw rad/s，现场遥操作与延迟未测 |
@@ -54,8 +54,9 @@ V1 本地控制与观测直接使用 `BrainstemClient → 13145`，不依赖 `50
 | 速度与里程计 | `velocity`、`watch_velocity`、`odometry`、`watch_odometry` | SLAM/定位里程计缓存 | 本地映射、坐标与缺失已测；里程计 **10Hz**，速度高频流可重复约 10Hz 源样本 |
 | Builtin/External 接管 | `controller`、`external_control`（SDK/Brainstem 双层策略内核） | `Brainstem` `RobotExternalControl` (`v0.0.1`) + `RealJoint` 5 项 MIT `SafetyGate` | **服务端已实装并完成本地单测，待真机部署与实机验收**。`v0.0.1` 在 `:13145` 挂载 `RobotExternalControl`，共享唯一 `RealJoint`/`RealImu`/`ControlArbiter`，受内置互斥、`YUNZHUO` 物理抢占与 `Disable`/`Damp` 瞬时切断保护 |
 | 动作库 | `list_gestures`、`play_gesture`（`robot.sport()` / `robot.motion()`） | Brainstem `ListGestures` / `PlayGesture`（`DOSO_GESTURES_DIR`，默认 `/opt/doso/data/gestures/{index,library}.json`，兼容 `/home/sunrise/gesture-library/gestures/`） | 6 层（Proto/Rust/网桥/FFI/C++/Python）已接入并通过本地单测；支持 Rust `doso-brainstem` 35 动作外置动作库与全链路 `ListGestures`/`PlayGesture` |
-| 机身高度调节 | `body_height_status`、`set_body_height`（`robot.sport()` / `robot.motion()`） | Brainstem `GetBodyHeightStatus` / `SetBodyHeight`（`height` / `single_frame_height_v2`，范围 `0.25–0.50 m`） | 6 层（Proto/Rust/网桥/FFI/C++/Python）已接入并通过本地单测与真机只读验收；动作调节待安全窗口验收 |
-| Euler、步态、速度档位 | 尚无公开整机 API | 需 Brainstem/driver 实际执行能力与范围 | **未实现**。Brainstem Set/GetSpeedMode 当前返回 UNIMPLEMENTED；未生成空壳成功接口 |
+| 机身高度调节 | `body_height_status`、`set_body_height`（`robot.sport()` / `robot.motion()` / `brainstem-cpp`） | Brainstem `GetBodyHeightStatus` / `SetBodyHeight`（`height` / `height_th3f11`，范围 `0.15–0.44057 m`，速率 `0.12 m/s`，普通档限速 `vx 1.5 / vy 0.6 / yaw 1.0`） | 全链路（Proto/Rust/网桥/FFI/C++/Python/`brainstem-cpp`）已接入并通过本地单测；体高模式下 `SitDown` 自动先回升标准站姿再坐下 |
+| 速度档位 | `speed_mode`、`set_speed_mode`（`robot.sport()` / `robot.motion()` / `MotionBoardClient` / `brainstem-cpp`） | Brainstem `GetSpeedMode` / `SetSpeedMode`（`NORMAL` 走策略 `command_limits`，`HIGH` 放开至 `2.5 m/s`） | 全链路（Proto/Rust/网桥/FFI/C++/Python/`brainstem-cpp`）已接入并通过本地单测 |
+| Euler、步态 | 尚无公开整机 API | 需 Brainstem/driver 实际执行能力与范围 | **未实现**；未生成空壳成功接口 |
 | 阻尼软急停与摔倒恢复 | `damp()`、`recovery_status`、`recovery_{enter,enable,heartbeat,start,cancel,exit}` | Brainstem `Damp` + `RobotRecovery`（`policy_estimator_actor.onnx` + 20ms `clockTimer` tick） | 6 层（Proto/Rust/网桥/FFI/C++/Python）与 Brainstem 合并包 `v0.0.2-unified` 已完成本地验证；待机端上电后完成切换与实机验收 |
 
 ## localization

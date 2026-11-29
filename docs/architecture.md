@@ -136,7 +136,7 @@ Rust 构建通过 Tonic/Prost 生成类型。`scripts/generate_grpc.py` 从同�
 
 `Motion.StandUp/SitDown` 复用公共 `Command/Receipt`，经过现有 journal 与 motion guard，再沿 `NavCommands.stand/sit → nav DDS → driver → Brainstem` 提交姿态请求。SDK 使用至少 15秒的请求超时等待接纳 ACK，后续身体状态由只读接口与源事件提供。SDK、Gateway 与原生姿态链已通过本地构建和合同测试，实机动作待现场验收。
 
-`Motion.EnableMotors/DisableMotors/SwitchProfile` 复用公共命令回执，经native仲裁与driver提交Brainstem。使能和失能只管理输出门及其底层控制权限，身体动作由独立操作管理。Profile切换要求Grounded、电机关闭和控制权释放，公共操作保持调用者已准备的姿态与电机状态。`Motion.Profile`沿现有只读Brainstem端点读取current、available及说明，成功命令ACK后可独立查询确认。
+`Motion.EnableMotors/DisableMotors/SwitchProfile` 复用公共命令回执，经native仲裁与driver提交Brainstem。使能和失能只管理输出门及其底层控制权限，身体动作由独立操作管理。`doso-brainstem v0.0.6+` 支持在 `Grounded`、`Standing`（在线平滑交接）与零速静止 `Walking` 下切换 Profile，公共操作保持调用者已准备的姿态与电机状态。`Motion.Profile` 沿现有只读 Brainstem 端点读取 `current`、`available` 及说明，成功命令 ACK 后可独立查询确认。
 
 `Motion.Controller/ExternalControl`提供客户自定义控制器接入，接口到执行代码的对应见下节。调用顺序、消息语义、时限和退出行为由[外部运控API](api/motion.md#自定义控制器)统一说明。
 

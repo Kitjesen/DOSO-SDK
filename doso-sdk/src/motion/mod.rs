@@ -9,6 +9,7 @@ mod posture;
 mod profile;
 mod recovery;
 mod resume;
+mod speed;
 mod status;
 mod stop;
 mod teleop;

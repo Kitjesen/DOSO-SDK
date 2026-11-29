@@ -290,6 +290,24 @@ impl MotionBoardClient {
         )
     }
 
+    pub async fn speed_mode(&self) -> Result<rpc::SpeedMode> {
+        let resp = read(
+            rpc::robot_control_client::RobotControlClient::new(self.channel.clone())
+                .get_speed_mode(self.request(()))
+                .await,
+        )?;
+        rpc::SpeedMode::try_from(resp.mode)
+            .map_err(|_| Error::invalid(format!("unknown speed mode value {}", resp.mode)))
+    }
+
+    pub async fn set_speed_mode(&self, mode: rpc::SpeedMode) -> Result<()> {
+        read(
+            rpc::robot_control_client::RobotControlClient::new(self.channel.clone())
+                .set_speed_mode(self.request(rpc::SpeedModeRequest { mode: mode as i32 }))
+                .await,
+        )
+    }
+
     pub async fn body_height_status(&self) -> Result<rpc::BodyHeightStatus> {
         read(
             rpc::robot_control_client::RobotControlClient::new(self.channel.clone())
@@ -694,6 +712,7 @@ mod tests {
     struct MockRobotControl {
         played: std::sync::Mutex<Vec<String>>,
         damped: std::sync::Mutex<usize>,
+        speed_mode: std::sync::Mutex<i32>,
     }
 
     type MockStream<T> =
@@ -773,16 +792,19 @@ mod tests {
 
         async fn set_speed_mode(
             &self,
-            _: Request<rpc::SpeedModeRequest>,
+            request: Request<rpc::SpeedModeRequest>,
         ) -> std::result::Result<Response<()>, tonic::Status> {
-            Err(tonic::Status::unimplemented("unused"))
+            *self.speed_mode.lock().unwrap() = request.into_inner().mode;
+            Ok(Response::new(()))
         }
 
         async fn get_speed_mode(
             &self,
             _: Request<()>,
         ) -> std::result::Result<Response<rpc::SpeedModeRequest>, tonic::Status> {
-            Err(tonic::Status::unimplemented("unused"))
+            Ok(Response::new(rpc::SpeedModeRequest {
+                mode: *self.speed_mode.lock().unwrap(),
+            }))
         }
 
         async fn tick(
@@ -1048,6 +1070,7 @@ mod tests {
         let service = std::sync::Arc::new(MockRobotControl {
             played: std::sync::Mutex::new(Vec::new()),
             damped: std::sync::Mutex::new(0),
+            speed_mode: std::sync::Mutex::new(rpc::SpeedMode::Normal as i32),
         });
         let (shutdown, rx_shutdown) = tokio::sync::oneshot::channel();
         let server = tonic::transport::Server::builder()
@@ -1088,6 +1111,12 @@ mod tests {
         client.play_gesture("bow").await.unwrap();
         assert_eq!(*service.played.lock().unwrap(), vec!["bow"]);
 
+        assert_eq!(client.speed_mode().await.unwrap(), rpc::SpeedMode::Normal);
+        client.set_speed_mode(rpc::SpeedMode::High).await.unwrap();
+        assert_eq!(client.speed_mode().await.unwrap(), rpc::SpeedMode::High);
+        client.set_speed_mode(rpc::SpeedMode::Normal).await.unwrap();
+        assert_eq!(client.speed_mode().await.unwrap(), rpc::SpeedMode::Normal);
+
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
     }
@@ -1099,6 +1128,7 @@ mod tests {
         let service = std::sync::Arc::new(MockRobotControl {
             played: std::sync::Mutex::new(Vec::new()),
             damped: std::sync::Mutex::new(0),
+            speed_mode: std::sync::Mutex::new(rpc::SpeedMode::Normal as i32),
         });
         let (shutdown, rx_shutdown) = tokio::sync::oneshot::channel();
         let server = tonic::transport::Server::builder()

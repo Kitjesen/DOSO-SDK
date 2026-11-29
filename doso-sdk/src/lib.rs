@@ -56,10 +56,11 @@ pub use rpc::{
     ProductOperation, ProductState, ProductStatus, ProfileInfo, Quaternion, ReadinessState,
     Receipt as CommandReceipt, RecoveryActionReply, RecoveryCancelRequest, RecoverySessionRequest,
     RecoveryStartRequest, RecoveryStatus, RemoteState, RobotStatus, SampleTime,
-    SetBodyHeightRequest, SystemInfo, Task, TaskRunState, TaskRunStatus, TaskState, TeleopReply,
-    TeleopVelocity, Vector3, VelocitySample, VoiceChatReply, VoiceChatRequest, VoicePlayback,
-    VoicePlaybackCancelRequest, VoicePlaybackQuery, VoiceProfileInfo, VoiceProfileList,
-    VoiceSpeakRequest, VoiceSwitchComponentRequest, VoiceSwitchProfileRequest, VoiceSystemStatus,
+    SetBodyHeightRequest, SetSpeedModeRequest, SpeedMode, SpeedModeStatus, SystemInfo, Task,
+    TaskRunState, TaskRunStatus, TaskState, TeleopReply, TeleopVelocity, Vector3, VelocitySample,
+    VoiceChatReply, VoiceChatRequest, VoicePlayback, VoicePlaybackCancelRequest,
+    VoicePlaybackQuery, VoiceProfileInfo, VoiceProfileList, VoiceSpeakRequest,
+    VoiceSwitchComponentRequest, VoiceSwitchProfileRequest, VoiceSystemStatus,
     VoiceUpdatePromptRequest,
 };
 pub use system::System;

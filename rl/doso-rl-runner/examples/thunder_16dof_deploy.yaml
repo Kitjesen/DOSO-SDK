@@ -6,7 +6,7 @@
 #  9..11: RL_hip, RL_thigh, RL_calf
 # 12..15: FR_foot, FL_foot, RR_foot, RL_foot (velocity wheels: kp = 0.0)
 
-policy_path: ../../../../brainstem/onnx_runtime/example/policy.onnx
+policy_path: ../../../../brainstem/models/thunder_flat_w5_model89999_static_b1_arm64.onnx
 step_dt: 0.02
 
 joint_ids_map:
