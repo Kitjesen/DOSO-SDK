@@ -381,7 +381,7 @@ IMU 消息提供角速度 `angular_velocity_rad_s`、世界到机身方向的四
 
 导航客户端的目标、任务、暂停/恢复/取消与路线接口已有实现，并已接到 LingTu 导航后端的本地 gRPC 调用链。真实机器狗的正式 `5052` 服务及导航到点闭环仍待部署验收。
 
-可运行示例 [`navigate`](../examples/navigate.rs) 提交一次地图坐标目标并等待结果：
+可运行示例 [`navigate`](../doso-sdk/examples/navigate.rs) 提交一次地图坐标目标并等待结果：
 
 ```text
 cargo run --example navigate -- --help

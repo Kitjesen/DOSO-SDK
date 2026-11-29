@@ -1,6 +1,6 @@
 [package]
 name = "doso-sdk"
-version = "0.2.0"
+version.workspace = true
 edition = "2021"
 rust-version = "1.94"
 description = "DOSO robot SDK for Brainstem and LingTu gRPC services"

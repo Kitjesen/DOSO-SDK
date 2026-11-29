@@ -2,7 +2,7 @@
 
 通过 `robot.localization()` 取得 `Localization<'_>`。`Result<T>` 为 `doso_sdk::Result<T>`，消息位于 `doso_sdk::rpc`。本领域读取 LingTu 定位结果，并提供当前活动地图的重定位请求。
 
-源码与消息见 [Localization](../../src/localization/mod.rs)、[类型化状态](../../src/localization/state.rs)和[定位消息](../../proto/messages/localization.proto)。
+源码与消息见 [Localization](../../doso-sdk/src/localization/mod.rs)、[类型化状态](../../doso-sdk/src/localization/state.rs)和[定位消息](../../proto/doso/messages/localization.proto)。
 
 ## 方法索引
 

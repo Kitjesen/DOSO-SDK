@@ -18,79 +18,79 @@ Rust 客户端、七域协议、示例、API 文档、Android Rust 桥接与 CI 
 
 ## 最新现场检查与GitHub状态（2026-11-12 22:55–22:57）
 
-flowfix10的brainstem.service为PID10677 active/running，22:38:51启动，13145在线、13146/正式5052无监听，bodyheight、lt-host、cloud-link均inactive；四CAN UP/1Mbps/berr0，近10分钟严重错误筛选无匹配。云开关false、真实UUID保持，本轮只读检查，没有服务/CAN/运动配置变更。[现场快照](D:/DOSO/artifacts/robot-cloud/sdk-field-20261112/current-check-20261112T145556Z.json)
+flowfix10的brainstem.service为PID10677 active/running，22:38:51启动，13145在线、13146/正式5052无监听，bodyheight、lt-host、cloud-link均inactive；四CAN UP/1Mbps/berr0，近10分钟严重错误筛选无匹配。云开关false、真实UUID保持，本轮只读检查，没有服务/CAN/运动配置变更。`现场快照`
 
-同时SDK/raw 60秒均退出0。SDK60.001253秒completed=true，IMU6,001条/100.015Hz、最大gap104.293ms、源跨度59.996539秒；16轴99.931–99.965Hz、最大逐轴gap108.582ms，关节95,946事件、源跨度59.999781秒。raw两流continuous/passed=true、总passed=true，IMU99.958Hz、最大逐轴gap110ms。本次60秒无2秒消费超时，不代表15分钟长期稳定、严格实时或修复候选已部署；历史失败保留。电脑观察桥SystemInfo三字段均None，真实型号/固件接入与正式机端5052仍缺。[运行/退出](D:/DOSO/artifacts/robot-cloud/sdk-field-20261112/current-concurrent-20261112T145643Z.json) · [SDK](D:/DOSO/artifacts/robot-cloud/sdk-field-20261112/current-sdk-20261112T145643Z.log) · [raw](D:/DOSO/artifacts/robot-cloud/sdk-field-20261112/raw-bdp-on-60s-20261112T145650Z.json)
+同时SDK/raw 60秒均退出0。SDK60.001253秒completed=true，IMU6,001条/100.015Hz、最大gap104.293ms、源跨度59.996539秒；16轴99.931–99.965Hz、最大逐轴gap108.582ms，关节95,946事件、源跨度59.999781秒。raw两流continuous/passed=true、总passed=true，IMU99.958Hz、最大逐轴gap110ms。本次60秒无2秒消费超时，不代表15分钟长期稳定、严格实时或修复候选已部署；历史失败保留。电脑观察桥SystemInfo三字段均None，真实型号/固件接入与正式机端5052仍缺。`运行/退出` · `SDK` · `raw`
 
 实际GitHub核对的远端main与codex分支仍为旧C++基线 `0ae4969c`，没有tags/releases。当前Rust七域、Cargo、proto、docs等主要新文件在本地未跟踪、未提交，尚未上传；本库仍是开发预览，不能把本地七域实现或测试说成已发布。用户本轮仅问检查/上传状态，没有执行commit或push。
 
 ## GOAWAY 11定位、独立候选与现场flowfix10复测（2026-11-12）
 
-增强Rust探针计划900秒，316.970859秒以Unavailable/GOAWAY 11退出；随后原始直连计划439秒，也约320.52秒同码。两次实际不重合，sdk-900-run的rawConcurrent=false保留，不能描述为同期配对。禁用HTTP代理后BDP on仍约314.29秒复现；BDP off虽等到420秒deadline，源跨度仅约167.27秒，不能作为稳定通过或关闭BDP的修法。旧200.319秒只证明消费超时，现有GOAWAY证据不解释该旧事件。[现场错误与A/B](D:/DOSO/robot-cloud/TESTING.md#goaway-定位候选构建与现场并发复测2026-11-12)
+增强Rust探针计划900秒，316.970859秒以Unavailable/GOAWAY 11退出；随后原始直连计划439秒，也约320.52秒同码。两次实际不重合，sdk-900-run的rawConcurrent=false保留，不能描述为同期配对。禁用HTTP代理后BDP on仍约314.29秒复现；BDP off虽等到420秒deadline，源跨度仅约167.27秒，不能作为稳定通过或关闭BDP的修法。旧200.319秒只证明消费超时，现有GOAWAY证据不解释该旧事件。`现场错误与A/B`
 
-实际grpc5.2.0/http2 2.3.1本地loopback定位keepalive计时比较/相邻间隔未重置，以及响应DATA不通知activity的缺陷；完整候选保留五分钟最小间隔、maxBadPings=2/第三次违规防护及正常BDP。只缩短测试间隔的真实库loopback中，原包2.703秒GOAWAY11、timer-only仍早退、完整候选20.078秒到预定deadline且24PING无GOAWAY。不是以mock推断真实传感器，也不是机端长测通过。[候选与边界](D:/DOSO/artifacts/robot-cloud/sdk-field-20261112/rpc-compat-candidate/README.md)
+实际grpc5.2.0/http2 2.3.1本地loopback定位keepalive计时比较/相邻间隔未重置，以及响应DATA不通知activity的缺陷；完整候选保留五分钟最小间隔、maxBadPings=2/第三次违规防护及正常BDP。只缩短测试间隔的真实库loopback中，原包2.703秒GOAWAY11、timer-only仍早退、完整候选20.078秒到预定deadline且24PING无GOAWAY。不是以mock推断真实传感器，也不是机端长测通过。`候选与边界`
 
-flowfix8及保留现场升级的flowfix10独立候选均已完成ARM64构建、5项只读loopback/mock与零硬件连接/enable=false预检，锁定版本未漂移，两份均未激活。Host deferred模式漏启gRPC另已修复，本地15项通过、尚未部署；13146/正式5052仍未监听，SDK读流仍通过电脑观察桥。[flowfix8构建](D:/DOSO/artifacts/robot-cloud/sdk-field-20261112/flowfix8-build/candidate-build.json) · [flowfix10构建](D:/DOSO/artifacts/robot-cloud/sdk-field-20261112/candidate-build.json)
+flowfix8及保留现场升级的flowfix10独立候选均已完成ARM64构建、5项只读loopback/mock与零硬件连接/enable=false预检，锁定版本未漂移，两份均未激活。Host deferred模式漏启gRPC另已修复，本地15项通过、尚未部署；13146/正式5052仍未监听，SDK读流仍通过电脑观察桥。`flowfix8构建` · `flowfix10构建`
 
-用户明确不重启、无需静置，两候选保持未激活。flowfix10的同时SDK/raw 900秒均未通过，旧25.758秒消费超时和42.45秒GOAWAY0保留。后续22:16证据确认旧brainstem.service/PID78009于21:52:02进入Stopping、16轴disable确认，20秒后因停止超时被systemd SIGKILL；同秒bodyheight-ctrl尝试启动、其当前Conflicts包含brainstem.service，未找到操作者记录。21:14 CAN stale属于此前PID70959，不能与本次混因。[停止与服务切换证据](D:/DOSO/artifacts/robot-cloud/sdk-field-20261112/failure-141609.json)
+用户明确不重启、无需静置，两候选保持未激活。flowfix10的同时SDK/raw 900秒均未通过，旧25.758秒消费超时和42.45秒GOAWAY0保留。后续22:16证据确认旧brainstem.service/PID78009于21:52:02进入Stopping、16轴disable确认，20秒后因停止超时被systemd SIGKILL；同秒bodyheight-ctrl尝试启动、其当前Conflicts包含brainstem.service，未找到操作者记录。21:14 CAN stale属于此前PID70959，不能与本次混因。`停止与服务切换证据`
 
-22:16曾由bodyheight-ctrl/PID83525提供13145，后续22:24:38已是新boot的brainstem.service、flowfix10/PID1647，bodyheight inactive；13146/正式5052仍无监听。systemd启动时间22:15:07与ps lstart=22:18:26分别保留，不混作同一时间；22:18:41开始的60秒测试按endpoint记录，不能标bodyheight。[新现场与boot](D:/DOSO/artifacts/robot-cloud/sdk-field-20261112/failure-142438.json)
+22:16曾由bodyheight-ctrl/PID83525提供13145，后续22:24:38已是新boot的brainstem.service、flowfix10/PID1647，bodyheight inactive；13146/正式5052仍无监听。systemd启动时间22:15:07与ps lstart=22:18:26分别保留，不混作同一时间；22:18:41开始的60秒测试按endpoint记录，不能标bodyheight。`新现场与boot`
 
-该60秒同时读取仍失败：SDK45.604276秒退出1、joint[9]消费idle2001.138ms，8/9/10/11轴约2秒未消费；关节sample_ready不能证明缺轴恢复，其余轴仍有更新且诊断未记录下一样本轴ID。raw IMU99.898Hz、其他12轴约99.8Hz，但8/9/10/11轴在约43秒后消失，源末值56.756–56.763秒，尾部约17.06秒无样本。raw旧completed=true/exit0仅窗口deadline，不能记连续通过；脚本后增continuous/passed与2秒逐轴判定，先纯自检、随后以下10秒真实运行已验证新passed判定，旧60秒JSON/退出原件不改。[SDK](D:/DOSO/artifacts/robot-cloud/sdk-field-20261112/current-sdk-20261112T141836Z.log) · [raw](D:/DOSO/artifacts/robot-cloud/sdk-field-20261112/raw-bdp-on-60s-20261112T141842Z.json)
+该60秒同时读取仍失败：SDK45.604276秒退出1、joint[9]消费idle2001.138ms，8/9/10/11轴约2秒未消费；关节sample_ready不能证明缺轴恢复，其余轴仍有更新且诊断未记录下一样本轴ID。raw IMU99.898Hz、其他12轴约99.8Hz，但8/9/10/11轴在约43秒后消失，源末值56.756–56.763秒，尾部约17.06秒无样本。raw旧completed=true/exit0仅窗口deadline，不能记连续通过；脚本后增continuous/passed与2秒逐轴判定，先纯自检、随后以下10秒真实运行已验证新passed判定，旧60秒JSON/退出原件不改。`SDK` · `raw`
 
-内核原件现已直接证实22:19:24 can0 USB Rx aborted(-71)、usb1-2断开/can0 removed，22:19:40重新枚举、22:24仍DOWN；Pcan errno6与其他USB错误另有记录，不能把“EMI?”提示当唯一物理根因，也未核对缺轴到总线的精确映射。三个状态getter均OK与16 online缓存也不证明物理状态或缺轴恢复，须与真实逐轴样本分开。[内核](D:/DOSO/artifacts/robot-cloud/sdk-field-20261112/can-kernel-window.log) · [getter](D:/DOSO/artifacts/robot-cloud/sdk-field-20261112/current-status-20261112T142639028438Z.json) · [电机缓存](D:/DOSO/artifacts/robot-cloud/sdk-field-20261112/current-motors-144123.json)
+内核原件现已直接证实22:19:24 can0 USB Rx aborted(-71)、usb1-2断开/can0 removed，22:19:40重新枚举、22:24仍DOWN；Pcan errno6与其他USB错误另有记录，不能把“EMI?”提示当唯一物理根因，也未核对缺轴到总线的精确映射。三个状态getter均OK与16 online缓存也不证明物理状态或缺轴恢复，须与真实逐轴样本分开。`内核` · `getter` · `电机缓存`
 
-独立stream-close候选 `doso_sdk_stream_close_flowfix10_20261112T143317Z` 最终串行9项响应/只读测试、1项注入native关闭测试与ARM64构建通过，预检零硬件连接、enable=false、activation=false。首轮并行固定13146测试8过1端口冲突、第二轮fork grpc包示例workspace解析失败保留；最终仅删除fork pubspec中6个未包含的示例workspace声明，版本与依赖不变。候选成功不等于已部署或现场停止问题已修复。[最终构建](D:/DOSO/artifacts/robot-cloud/sdk-field-20261112/stream-build.json) · [预检](D:/DOSO/artifacts/robot-cloud/sdk-field-20261112/stream-preflight.json) · [首轮失败](D:/DOSO/artifacts/robot-cloud/sdk-field-20261112/stream-build-first.json) · [第二轮失败](D:/DOSO/artifacts/robot-cloud/sdk-field-20261112/stream-build-second.json)
+独立stream-close候选 `doso_sdk_stream_close_flowfix10_20261112T143317Z` 最终串行9项响应/只读测试、1项注入native关闭测试与ARM64构建通过，预检零硬件连接、enable=false、activation=false。首轮并行固定13146测试8过1端口冲突、第二轮fork grpc包示例workspace解析失败保留；最终仅删除fork pubspec中6个未包含的示例workspace声明，版本与依赖不变。候选成功不等于已部署或现场停止问题已修复。`最终构建` · `预检` · `首轮失败` · `第二轮失败`
 
-最新实际SDK/raw双流10秒均退出0、全部16轴重新有样本：SDK10.001492秒，IMU99.985Hz、最大gap295.515ms，各轴99.485–99.585Hz、最大逐轴gap273.034ms；raw两流continuous/passed=true、总passed=true，各轴99.451–99.651Hz、最大逐轴gap297ms。这仅证明该短窗口恢复，不能抹去此前长测和缺轴失败。source_elapsed跨窗口已出现重置，现场程序/boot变化，10秒结果按endpoint/时段记录，不绑定旧PID1647或单一固件身份；本窗口电脑桥SystemInfo三字段均None。[运行记录](D:/DOSO/artifacts/robot-cloud/sdk-field-20261112/current-concurrent-20261112T144254Z.json) · [SDK](D:/DOSO/artifacts/robot-cloud/sdk-field-20261112/current-sdk-20261112T144254Z.log) · [raw](D:/DOSO/artifacts/robot-cloud/sdk-field-20261112/raw-bdp-on-10s-20261112T144301Z.json)
+最新实际SDK/raw双流10秒均退出0、全部16轴重新有样本：SDK10.001492秒，IMU99.985Hz、最大gap295.515ms，各轴99.485–99.585Hz、最大逐轴gap273.034ms；raw两流continuous/passed=true、总passed=true，各轴99.451–99.651Hz、最大逐轴gap297ms。这仅证明该短窗口恢复，不能抹去此前长测和缺轴失败。source_elapsed跨窗口已出现重置，现场程序/boot变化，10秒结果按endpoint/时段记录，不绑定旧PID1647或单一固件身份；本窗口电脑桥SystemInfo三字段均None。`运行记录` · `SDK` · `raw`
 
 正式Python启动修复将lifecycle.py的gRPC启动从HTTP defer分离，不把共享host.py他人差异计入本次；候选未替换活动程序/服务配置，测量脚本只清理自有电脑进程。用户不重启限制未被本任务违反，本轮只读/独立构建、未配置CAN、未部署正式机端SDK服务、未启云、未执行运动。
 
 ## 单流与双流稳定性复测、真实身份准备（2026-11-12）
 
-本节保留此前flowfix8窗口：当时Brainstem PID41773 active/running、SHA256 `a2398ada37abb4bd6f25227335cb21472c0b200aba7079f127cac31b356413fd`，13145在线、13146/5052未监听、lt-host未安装，SDK观察桥在电脑回环。后续现场版本/用户限制与新复测见上节，不将此快照当当前在线证明。[目标快照](D:/DOSO/artifacts/robot-cloud/sdk-stability-20261112/robot-110510.json)
+本节保留此前flowfix8窗口：当时Brainstem PID41773 active/running、SHA256 `a2398ada37abb4bd6f25227335cb21472c0b200aba7079f127cac31b356413fd`，13145在线、13146/5052未监听、lt-host未安装，SDK观察桥在电脑回环。后续现场版本/用户限制与新复测见上节，不将此快照当当前在线证明。`目标快照`
 
 `measure_observations <endpoint> [seconds] [both|imu|joints]`已提供三种模式，原用法默认both兼容；只订阅、统计和检查所选流/轴，保留固定墙钟、2秒消费超时失败、EOF/错误、实际source_elapsed、窗口首尾最大gap和drop取消，不自动重连。初版示例2项测试、cargo check、构建、rustfmt、帮助检查通过，库API与依赖未改；后续诊断增强见下文。[用法](api/observations.md#固定窗口测量实际接收频率)
 
 后续仅增加已有字段输出：握手后一次SystemInfo三字段，每项原统计行保留并追加独立source_first_ns/source_last_ns行，缺失保持None，便于重复连接比较源时间前进，无新状态或时钟推断；rustfmt与构建通过，未重跑无关测试。
 
-真实IMU单流60.012434秒收到6,001条、99.996Hz，最大gap60.738ms、源跨度59.998687秒；关节单流60.001822秒收到95,940事件，各轴99.914–99.947Hz，最大逐轴gap152.323ms、源跨度59.999019秒。两个60秒窗口完成，不能推为长期稳定或抹去此前IMU-only20帧停流记录。[IMU单流](D:/DOSO/artifacts/robot-cloud/sdk-stability-20261112/rust-imu-60s.log) · [关节单流](D:/DOSO/artifacts/robot-cloud/sdk-stability-20261112/rust-joints-60s.log)
+真实IMU单流60.012434秒收到6,001条、99.996Hz，最大gap60.738ms、源跨度59.998687秒；关节单流60.001822秒收到95,940事件，各轴99.914–99.947Hz，最大逐轴gap152.323ms、源跨度59.999019秒。两个60秒窗口完成，不能推为长期稳定或抹去此前IMU-only20帧停流记录。`IMU单流` · `关节单流`
 
-双流计划300秒，在200.319451秒触发2秒消费超时失败，`completed=false`：IMU 19,833条、源跨度198.315270秒，关节317,130事件、源跨度198.331038秒。[原始失败](D:/DOSO/artifacts/robot-cloud/sdk-stability-20261112/rust-both-300s.log) 随后短时原始直连正常，服务PID/二进制哈希未变；该失败与日志原措辞保留，不归因为服务重启或已确定的SDK/网络缺陷。
+双流计划300秒，在200.319451秒触发2秒消费超时失败，`completed=false`：IMU 19,833条、源跨度198.315270秒，关节317,130事件、源跨度198.331038秒。`原始失败` 随后短时原始直连正常，服务PID/二进制哈希未变；该失败与日志原措辞保留，不归因为服务重启或已确定的SDK/网络缺陷。
 
-后续SDK与原始流并行300秒，SDK300.001840秒completed=true：IMU30,001条、100.003Hz、最大gap184.444ms、源跨度299.992651秒；关节478,138事件、1,593.784条/秒，各轴29,880–29,888条、99.599–99.626Hz，最大逐轴gap638.590ms、源跨度299.024850秒，较墙钟约少1秒，平均近100Hz不等同无积压。[SDK五分钟](D:/DOSO/artifacts/robot-cloud/sdk-stability-20261112/rust-both-paired-300s.log) 同期原始直连IMU99.979Hz/最大gap187ms，关节1,598.633条/秒、各轴29,973–29,982条、源跨度299.964362秒，整条关节事件流最大gap156ms，没有超过500ms的事件间隔；总体流gap不当作逐轴gap。[原始五分钟](D:/DOSO/artifacts/robot-cloud/sdk-stability-20261112/direct-sync-300s-20261112T111332Z.json) 本次没有重现2秒消费超时，但首轮失败、源跨度落后和逐轴长gap均未消除，故障未定位、稳定验收仍未通过。
+后续SDK与原始流并行300秒，SDK300.001840秒completed=true：IMU30,001条、100.003Hz、最大gap184.444ms、源跨度299.992651秒；关节478,138事件、1,593.784条/秒，各轴29,880–29,888条、99.599–99.626Hz，最大逐轴gap638.590ms、源跨度299.024850秒，较墙钟约少1秒，平均近100Hz不等同无积压。`SDK五分钟` 同期原始直连IMU99.979Hz/最大gap187ms，关节1,598.633条/秒、各轴29,973–29,982条、源跨度299.964362秒，整条关节事件流最大gap156ms，没有超过500ms的事件间隔；总体流gap不当作逐轴gap。`原始五分钟` 本次没有重现2秒消费超时，但首轮失败、源跨度落后和逐轴长gap均未消除，故障未定位、稳定验收仍未通过。
 
-后续诊断确认，2秒watchdog表示消费者未处理样本，不能证明上游停发；未找到200秒硬编码截止，但完整flowfix8源/依赖未核对。示例保持阈值、biased顺序、非零失败、不重连，新增trigger/消费idle/最后源时间及失败后单次零等待read分类（sample_ready附next_source_ns、eof、rpc_error、no_sample_ready），不计入原统计、不改判成功；4项单测、check/build、格式和帮助通过。本地真实SDK→生产只读Gateway→模拟Brainstem：baseline3秒退出0，仅暂停自有Rust客户端2.25秒时源计数继续（IMU325→552、关节4624→7800），恢复后约2.3秒消费超时、退出1，两流均sample_ready。该机制可复现，不证明历史根因，本轮无新真机长测。[结果](D:/DOSO/artifacts/robot-cloud/stream-idle-20261112/result.json) · [暂停日志](D:/DOSO/artifacts/robot-cloud/stream-idle-20261112/paused-consumer.log) · [完整诊断](D:/DOSO/artifacts/robot-cloud/stream-idle-20261112/README.md) 下一步先分层对照再真机验证，随后机端SDK及真实型号/固件元数据，最后证书、公钥/ACL和获许可云状态。
+后续诊断确认，2秒watchdog表示消费者未处理样本，不能证明上游停发；未找到200秒硬编码截止，但完整flowfix8源/依赖未核对。示例保持阈值、biased顺序、非零失败、不重连，新增trigger/消费idle/最后源时间及失败后单次零等待read分类（sample_ready附next_source_ns、eof、rpc_error、no_sample_ready），不计入原统计、不改判成功；4项单测、check/build、格式和帮助通过。本地真实SDK→生产只读Gateway→模拟Brainstem：baseline3秒退出0，仅暂停自有Rust客户端2.25秒时源计数继续（IMU325→552、关节4624→7800），恢复后约2.3秒消费超时、退出1，两流均sample_ready。该机制可复现，不证明历史根因，本轮无新真机长测。`结果` · `暂停日志` · `完整诊断` 下一步先分层对照再真机验证，随后机端SDK及真实型号/固件元数据，最后证书、公钥/ACL和获许可云状态。
 
-用户选定THUNDER-DEV-001，真实库存UUID `d82a831a-2e86-4b46-975b-3d42473583b7` 已登记并写入机端agent.env，非demo/非模拟、未认领，旧样例已备份；重复执行changed=false、UUID未旋转，云开关保持false且未重启。机端独立TLS私钥/CSR与Ed25519状态签名key已生成，CSR CN与UUID一致、私钥未下载；device.crt签发安装、云端Gateway公钥/ACL和制造认领密钥尚未完成，不能将状态签名密钥混作制造身份。[身份准备与完整边界](D:/DOSO/robot-cloud/tools/deploy/IDENTITY.md#首台研发机身份准备2026-11-12) 最后三次both模式10秒短重连均退出0、completed=true，电脑桥robot_id均为真实UUID，IMU和关节事件的下一连接source_first_ns均超过上次source_last_ns；原件见 [TESTING](D:/DOSO/robot-cloud/TESTING.md#真实身份准备与-sdk-稳定性复测2026-11-12)。但robot_version/firmware_version均为None，真实机端release接线仍缺。库存model_code「THUNDER 01」不能冒充SDK型号字段已配置，Brainstem flowfix8构建名/SDK版本不作固件值；字段一致也不视为机端Host/5052已安装。三次短窗口完成不消除首轮长读失败，本轮不代表长期稳定、机端完整SDK服务、客户认领、云端真实上报或运动通过。
+用户选定THUNDER-DEV-001，真实库存UUID `d82a831a-2e86-4b46-975b-3d42473583b7` 已登记并写入机端agent.env，非demo/非模拟、未认领，旧样例已备份；重复执行changed=false、UUID未旋转，云开关保持false且未重启。机端独立TLS私钥/CSR与Ed25519状态签名key已生成，CSR CN与UUID一致、私钥未下载；device.crt签发安装、云端Gateway公钥/ACL和制造认领密钥尚未完成，不能将状态签名密钥混作制造身份。`身份准备与完整边界` 最后三次both模式10秒短重连均退出0、completed=true，电脑桥robot_id均为真实UUID，IMU和关节事件的下一连接source_first_ns均超过上次source_last_ns；原件见 `TESTING`。但robot_version/firmware_version均为None，真实机端release接线仍缺。库存model_code「THUNDER 01」不能冒充SDK型号字段已配置，Brainstem flowfix8构建名/SDK版本不作固件值；字段一致也不视为机端Host/5052已安装。三次短窗口完成不消除首轮长读失败，本轮不代表长期稳定、机端完整SDK服务、客户认领、云端真实上报或运动通过。
 
 ## 真实 IMU/关节只读链路与转发瓶颈定位（2026-11-12）
 
-**此前阶段快照（17:40，北京时间，当前已为上节flowfix8）：** 当时flowfix7b PID35151 active/running、13145监听，17:37:20启动。程序为 `/home/sunrise/deployments/thunder_dual56501_flowfix7b_20261112/bundle/bin/thunder`，恢复/部署非SDK任务操作。[快照](D:/DOSO/artifacts/robot-cloud/live-sdk-20261112/current-094036.json) single-thread channel选项接入后45项/Ruff通过，当时默认代码20秒IMU99.646Hz、每轴93.397–93.447Hz、逐轴最大gap280.441ms，已读通但未稳定达到100Hz；历史证据不替代上节长读结果。
+**此前阶段快照（17:40，北京时间，当前已为上节flowfix8）：** 当时flowfix7b PID35151 active/running、13145监听，17:37:20启动。程序为 `/home/sunrise/deployments/thunder_dual56501_flowfix7b_20261112/bundle/bin/thunder`，恢复/部署非SDK任务操作。`快照` single-thread channel选项接入后45项/Ruff通过，当时默认代码20秒IMU99.646Hz、每轴93.397–93.447Hz、逐轴最大gap280.441ms，已读通但未稳定达到100Hz；历史证据不替代上节长读结果。
 
-恢复前默认代码Rust20秒曾建流超时，紧随原始直连约4秒的IMU/关节均为0样本。[默认代码失败日志](D:/DOSO/artifacts/robot-cloud/live-sdk-20261112/rust-observations-default-20s.log) · [直连0样本](D:/DOSO/artifacts/robot-cloud/live-sdk-20261112/direct-sync-4s.json) 该失败保留为时序记录，不能先行判为SDK缺陷或最终默认实现通过。
+恢复前默认代码Rust20秒曾建流超时，紧随原始直连约4秒的IMU/关节均为0样本。`默认代码失败日志` · `直连0样本` 该失败保留为时序记录，不能先行判为SDK缺陷或最终默认实现通过。
 
-[17:36故障快照](D:/DOSO/artifacts/robot-cloud/live-sdk-20261112/current-093608.json) 当时为failed/failed、PID28915退出、13145无监听；记录17:03:24曾重新启动（非本轮SDK任务操作），17:18云卓H使能、L1接纳及随后模式切换失败，17:33:18停止时出现物理disable未确认。17:40曾恢复为flowfix7b，当前flowfix8另见上节。不能根据这些记录将服务失败归因于SDK，也不能将该次disable错误视作物理关闭确认。此前60秒近100Hz结果仍是当时的有效测量，不自动代表新版通过相同验证。
+`17:36故障快照` 当时为failed/failed、PID28915退出、13145无监听；记录17:03:24曾重新启动（非本轮SDK任务操作），17:18云卓H使能、L1接纳及随后模式切换失败，17:33:18停止时出现物理disable未确认。17:40曾恢复为flowfix7b，当前flowfix8另见上节。不能根据这些记录将服务失败归因于SDK，也不能将该次disable错误视作物理关闭确认。此前60秒近100Hz结果仍是当时的有效测量，不自动代表新版通过相同验证。
 
 真实Rust SDK此前已通过电脑回环上的Python观察服务读取机器人 `192.168.66.64:13145`，不再只有fake Brainstem的本地合同证据。LingTu `tools/sdk/observe.py` 仅注册Handshake、WatchImu、WatchJoints，复用生产观察adapter和Gateway handlers，不启动硬件Host/driver、不注册运动或产品切换RPC。测量时该主接口为明确的LAN开发明文模式、电脑IP已在白名单；探针须显式指定 `--lan-development`，使用只读源的 `LINGTU_OBSERVATIONS_TRANSPORT=lan-dev`，仅接受字面RFC1918 IPv4、拒绝混配TLS。默认远端mTLS要求保留，没有自动降级。
 
 新增只读示例 `examples/measure_observations.rs`：参数为 Gateway endpoint 与可选秒数（默认10），并发订阅 IMU/关节，以同一墙钟窗口统计消息数、Hz、每关节条数、最大接收间隔、线加速度存在数及实际源相对时间跨度；无源时间时保持未知。任一源/轴连续2秒无数据、提前 EOF 或流内错误均失败，结束时丢弃两个订阅，不重连掩盖停流。支持 `DOSO_API_KEY` 与现有 HTTPS 信任根，私有 PEM CA 通过示例的 `DOSO_TLS_CA_FILE` 装入既有 `Config.tls_ca_certificate`。示例统计单测1项、构建、`cargo check --locked --example measure_observations` 与 `--help` 通过；Python 本地相关45项通过。用法见 [观察 API](api/observations.md#固定窗口测量实际接收频率)。
 
-首轮真实 Rust 测量窗口为20.001201秒：IMU 2,002条、100.094Hz，源时间跨度20.009644秒，最大接收间隔73.569ms，线加速度存在0/2,002。关节事件24,921条、1,245.975条/秒；各轴1,557–1,558条、77.845–77.895Hz，事件源时间跨度15.581882秒，逐轴最大接收间隔最高75.634ms。[原始测量汇总](D:/DOSO/artifacts/robot-cloud/live-sdk-20261112/rust-observations-20s.log)
+首轮真实 Rust 测量窗口为20.001201秒：IMU 2,002条、100.094Hz，源时间跨度20.009644秒，最大接收间隔73.569ms，线加速度存在0/2,002。关节事件24,921条、1,245.975条/秒；各轴1,557–1,558条、77.845–77.895Hz，事件源时间跨度15.581882秒，逐轴最大接收间隔最高75.634ms。`原始测量汇总`
 
 `completed=true` 只表示窗口完成且未触发2秒空闲/断流条件，**不代表关节100Hz目标已通过**。首轮关节源时间在20秒墙钟里只前进约15.58秒，属于未达目标的原始记录；此前IMU-only仅收到20帧后停流的结果也保留。
 
-flowfix5同一Python环境直连真实源的20.031秒对照收到IMU 1,999条、99.795Hz、关节31,902事件、1,592.631条/秒，关节源时间跨度19.984995秒，说明当时源速率正常、瓶颈位于转发路径。[flowfix5对照归档](D:/DOSO/artifacts/robot-cloud/live-sdk-20261112/direct-sync-flowfix5-20s.json) 原共享文件名 `direct-sync-20s.json` 被新版运行覆盖，旧数据从此前工具原始输出恢复并保留来源说明，不能当作未改动原始文件。启用gRPC现有single-thread unary-stream环境开关后，Rust20秒达到IMU99.858Hz、每轴99.758–99.808Hz；这轮有并行离线负载，作为A/B定位记录，flowfix5阶段主要证据采用后续干净60秒。[20秒A/B日志](D:/DOSO/artifacts/robot-cloud/live-sdk-20261112/rust-observations-single-thread-20s.log)
+flowfix5同一Python环境直连真实源的20.031秒对照收到IMU 1,999条、99.795Hz、关节31,902事件、1,592.631条/秒，关节源时间跨度19.984995秒，说明当时源速率正常、瓶颈位于转发路径。`flowfix5对照归档` 原共享文件名 `direct-sync-20s.json` 被新版运行覆盖，旧数据从此前工具原始输出恢复并保留来源说明，不能当作未改动原始文件。启用gRPC现有single-thread unary-stream环境开关后，Rust20秒达到IMU99.858Hz、每轴99.758–99.808Hz；这轮有并行离线负载，作为A/B定位记录，flowfix5阶段主要证据采用后续干净60秒。`20秒A/B日志`
 
-flowfix5干净60秒实测窗口60.002805秒：IMU 5,999条、99.979Hz，最大接收间隔70.889ms、源跨度59.979214秒，线加速度存在0/5,999；关节95,923事件、1,598.642条/秒，各轴5,994–5,996条、99.895–99.929Hz，逐轴最大间隔最高76.383ms，关节事件源跨度59.989973秒。[60秒原始日志](D:/DOSO/artifacts/robot-cloud/live-sdk-20261112/rust-observations-single-thread-60s.log) 此设置下当时链路近100Hz、未见明显持续积压，但最大接收间隔仍达数十毫秒，不是严格实时或长期稳定证据，也不能证明硬件采样同步；该记录不作为当前新版性能结论。
+flowfix5干净60秒实测窗口60.002805秒：IMU 5,999条、99.979Hz，最大接收间隔70.889ms、源跨度59.979214秒，线加速度存在0/5,999；关节95,923事件、1,598.642条/秒，各轴5,994–5,996条、99.895–99.929Hz，逐轴最大间隔最高76.383ms，关节事件源跨度59.989973秒。`60秒原始日志` 此设置下当时链路近100Hz、未见明显持续积压，但最大接收间隔仍达数十毫秒，不是严格实时或长期稳定证据，也不能证明硬件采样同步；该记录不作为当前新版性能结论。
 
-最终默认代码、关闭环境开关后在flowfix7b完成20.000744秒：IMU 1,993条、99.646Hz，最大gap120.424ms、源跨度19.919941秒，线加速度存在0/1,993；关节29,900事件、1,494.944条/秒，每轴1,868–1,869条、93.397–93.447Hz，最大逐轴gap280.441ms、源跨度18.699046秒。[最终默认实现实测](D:/DOSO/artifacts/robot-cloud/live-sdk-20261112/rust-observations-default-flowfix7b-20s.log)
+最终默认代码、关闭环境开关后在flowfix7b完成20.000744秒：IMU 1,993条、99.646Hz，最大gap120.424ms、源跨度19.919941秒，线加速度存在0/1,993；关节29,900事件、1,494.944条/秒，每轴1,868–1,869条、93.397–93.447Hz，最大逐轴gap280.441ms、源跨度18.699046秒。`最终默认实现实测`
 
-新版原始直连则收到IMU 1,993条/20.047秒、99.416Hz，关节31,871事件/20.031秒、1,591.084条/秒，各轴1,991–1,992条、约99.4Hz、源跨度19.929782秒。[flowfix7b直连归档](D:/DOSO/artifacts/robot-cloud/live-sdk-20261112/direct-sync-flowfix7b-20s.json) 因此本阶段代码与真实读取已完成，但双gRPC边界转发在变动负载下仍有吞吐不足/积压风险，100Hz目标尚未稳定达成，不能将本地45项/Ruff通过或 `completed=true` 解释为性能目标全部通过。
+新版原始直连则收到IMU 1,993条/20.047秒、99.416Hz，关节31,871事件/20.031秒、1,591.084条/秒，各轴1,991–1,992条、约99.4Hz、源跨度19.929782秒。`flowfix7b直连归档` 因此本阶段代码与真实读取已完成，但双gRPC边界转发在变动负载下仍有吞吐不足/积压风险，100Hz目标尚未稳定达成，不能将本地45项/Ruff通过或 `completed=true` 解释为性能目标全部通过。
 
-该阶段SDK监听服务在电脑 `127.0.0.1:50051`，不是机端SDK Gateway部署。此前flowfix5确认5052/13146未监听；flowfix7b的`ss`只取前15行，当时不能排除两个端口，后续flowfix8完整检查见上节，机端完整SDK服务仍未完成部署验收。cloud-link真实服务用户关闭态曾输出 `cloud_off` 且inactive/disabled；该次UUID仍为模板、设备密钥未准备，后续真实库存与机端身份/密钥已更新，远程云保持关闭。[阶段证据](D:/DOSO/robot-cloud/TESTING.md#真实机器狗关闭态与本地-sdk-观测2026-11-12) SDK任务没有发送动作或完成云端真实状态验收，现场云卓操作日志不属于SDK运动测试。
+该阶段SDK监听服务在电脑 `127.0.0.1:50051`，不是机端SDK Gateway部署。此前flowfix5确认5052/13146未监听；flowfix7b的`ss`只取前15行，当时不能排除两个端口，后续flowfix8完整检查见上节，机端完整SDK服务仍未完成部署验收。cloud-link真实服务用户关闭态曾输出 `cloud_off` 且inactive/disabled；该次UUID仍为模板、设备密钥未准备，后续真实库存与机端身份/密钥已更新，远程云保持关闭。`阶段证据` SDK任务没有发送动作或完成云端真实状态验收，现场云卓操作日志不属于SDK运动测试。
 
-`13146`的 [补丁候选](D:/DOSO/artifacts/robot-cloud/live-sdk-20261112/local-status-candidate/README.md) 已准备，复用既有native状态RPC，仅提供回环GetControlStatus，不含IMU/关节。只通过flowfix5旧基线锚点和隔离适用性检查，未编译、部署或验证生命周期，候选准备时匹配native entry仍不完整；现场已切flowfix7b，旧候选不能直接部署，须按新版重新核对，不能当作已可运行或已安装的替换二进制。
+`13146`的 `补丁候选` 已准备，复用既有native状态RPC，仅提供回环GetControlStatus，不含IMU/关节。只通过flowfix5旧基线锚点和隔离适用性检查，未编译、部署或验证生命周期，候选准备时匹配native entry仍不完整；现场已切flowfix7b，旧候选不能直接部署，须按新版重新核对，不能当作已可运行或已安装的替换二进制。
 
 ## 公开系统信息与云权限边界（2026-11-12）
 
@@ -98,9 +98,9 @@ System 的 State、Health、Readiness、Capabilities、Session、ProductStatus �
 
 Rust `system.product_status()` 现在返回 proto 定义的 `ProductStatus`，包含 available、status、product 与必要的 product_session_id，代码在 `src/system/product.rs`。gRPC 线协议方法仍返回公开 Snapshot，Rust 侧执行类型化读取与必要格式检查。开发预览调用方需改为直接读字段，地图切换协议与校验语义不变；只读示例默认不打印内部校验值。
 
-未预期 RPC 异常使用固定 INTERNAL/internal_error，traceback 仅写服务日志；已有业务错误和写回执语义保持。设备无云管理权、云端禁止远程运控、本地 SDK 保留操控的契约已同步，云状态链仍固定 GetControlStatus。客户数据与云侧实际回归统一见 [robot-cloud TESTING](D:/DOSO/robot-cloud/TESTING.md)。
+未预期 RPC 异常使用固定 INTERNAL/internal_error，traceback 仅写服务日志；已有业务错误和写回执语义保持。设备无云管理权、云端禁止远程运控、本地 SDK 保留操控的契约已同步，云状态链仍固定 GetControlStatus。客户数据与云侧实际回归统一见 `robot-cloud TESTING`。
 
-Rust全量105项通过（8单元、84gRPC、2格式、11文档）；Clippy通过。修正上一轮位置测试的 then/then_some lint 后，3项位置专项复测通过，计数与全量重叠。新增11项真实Python gRPC公共视图测试及69项相邻回归通过，共80项。真实Rust `read_status` CLI与生产Python handlers回环退出0，确认类型化ProductStatus、false就绪值和公开能力，内部marker未进入输出；输入为明确模拟的诊断源字典。[脱敏结果](D:/DOSO/artifacts/robot-cloud/public-sdk-20261112/result.json) · [复现命令](D:/DOSO/artifacts/robot-cloud/public-sdk-20261112/commands.ps1)
+Rust全量105项通过（8单元、84gRPC、2格式、11文档）；Clippy通过。修正上一轮位置测试的 then/then_some lint 后，3项位置专项复测通过，计数与全量重叠。新增11项真实Python gRPC公共视图测试及69项相邻回归通过，共80项。真实Rust `read_status` CLI与生产Python handlers回环退出0，确认类型化ProductStatus、false就绪值和公开能力，内部marker未进入输出；输入为明确模拟的诊断源字典。`脱敏结果` · `复现命令`
 
 本轮未部署到机器人或云服务器，其他领域的业务结果与诊断格式仍按各自接口合同解释。字段投影不作为客户人员隔离已全部验收的证明。
 
@@ -110,7 +110,7 @@ Rust全量105项通过（8单元、84gRPC、2格式、11文档）；Clippy通过
 
 Rust `cargo test --locked` 通过 8 项单元、82 项 gRPC、2 项格式与 11 项快速入门文档测试，共 103 项。Python 受影响 42 项通过，包含 11 项新真实 gRPC 测试；Ruff 通过。覆盖原始时间、未知/零精度、缺 fix 与过期、1Hz 快照与恢复、鉴权、共享名额和取消，以及 SDK metadata、订阅总超时与旧服务 Unimplemented。首次 Python 运行的测试夹具曾替换全局时钟，干扰 gRPC deadline，改为仅替换 geography 自己的时钟引用后通过；产品时钟逻辑未改。
 
-实际跨语言回环使用生产 LingTu gRPC server 与已构建的 Rust `watch_location.exe`，输入为明确模拟的临时 GNSS 文件。约 4 秒收到 Ready、Ready、NoFix、Stale、Ready，源时间与未知精度保留。实测发现当代 epoch 整值乘纳秒损失 64ns，修复为整数秒与小数秒分别计算后，11 项位置专项与 Ruff 再通过。测试 server 主动停止后 Rust 按预期收到 Unavailable 退出，端口与进程已清理。[结果与原样输入](D:/DOSO/artifacts/robot-cloud/location-20261111/cross-language.json) · [复现命令](D:/DOSO/artifacts/robot-cloud/location-20261111/commands.ps1)
+实际跨语言回环使用生产 LingTu gRPC server 与已构建的 Rust `watch_location.exe`，输入为明确模拟的临时 GNSS 文件。约 4 秒收到 Ready、Ready、NoFix、Stale、Ready，源时间与未知精度保留。实测发现当代 epoch 整值乘纳秒损失 64ns，修复为整数秒与小数秒分别计算后，11 项位置专项与 Ruff 再通过。测试 server 主动停止后 Rust 按预期收到 Unavailable 退出，端口与进程已清理。`结果与原样输入` · `复现命令`
 
 使用说明见 [地理位置 API](api/localization.md#地理位置)，运行示例为 `cargo run --example watch_location -- http://<robot>:5052`。本轮为本地实现与协议验证，未在真实机器狗部署，真实 GNSS、现场频率与公网数据上报另验。
 
@@ -287,7 +287,7 @@ Brainstem C++ 客户端已有 `subscribeImu`、`subscribeJoints`、`subscribeBod
 ## 本轮变化
 
 - 删除 Rust 的 reqwest 传输、手写 JSON 回执解析、URL 编码与无独立职责的转发文件。`src/` 保留 `lib.rs` 与十个职责模块，共 11 个手写生产 Rust 源文件；七个领域各自集中相关操作。
-- 连接、共享 Channel、metadata、超时和回执身份检查归入 [`client/mod.rs`](../src/client/mod.rs)。入口改为 `DosoClient::connect(endpoint).await`，七域方法改为异步调用，属于对旧预览 API 的不兼容升级。
+- 连接、共享 Channel、metadata、超时和回执身份检查归入 [`client/mod.rs`](../doso-sdk/src/client/mod.rs)。入口改为 `DosoClient::connect(endpoint).await`，七域方法改为异步调用，属于对旧预览 API 的不兼容升级。
 - [`proto/`](../proto/) 统一维护一套协议。Rust 构建生成消息和客户端；[`generate_grpc.py`](../scripts/generate_grpc.py) 生成 LingTu Python 绑定。位姿、命令、导航任务、地图操作和产品操作使用显式字段；可扩展诊断保留 Protobuf `Struct`。
 - LingTu 的 `gateway.rpc` 直接调用共享领域操作和现有 owner，没有通过旧 Gateway REST 接口转发 SDK 请求。Web 与 gRPC 共用导航提交/取消、停止、指令、健康、地图列表/保存/操作查询和重定位逻辑。
 - 共享操作是从现有 HTTP 路由中提取并复用的业务实现，保留任务 journal、控制权、地图身份、原生 ACK 和操作状态投影；此次提取没有重写 SLAM、规划、运动仲裁或 ProductControl。

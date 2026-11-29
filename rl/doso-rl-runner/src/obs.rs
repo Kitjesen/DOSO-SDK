@@ -3,9 +3,10 @@ use std::collections::VecDeque;
 use anyhow::{bail, Result};
 use doso_sdk::JointCommand;
 
-use crate::config::{DeployConfig, NUM_JOINTS};
+use crate::config::{DeployConfig, ObsLayout, NUM_JOINTS};
 
 pub const SINGLE_OBS_DIM: usize = 57;
+pub const MAX_SINGLE_OBS_DIM: usize = 58;
 
 /// Computes gravity unit vector `[0, 0, -1]` expressed in the body frame from Hamilton quaternion `(w, x, y, z)`.
 pub fn projected_gravity_from_quat_wxyz(w: f64, x: f64, y: f64, z: f64) -> Option<[f64; 3]> {
@@ -26,7 +27,7 @@ pub fn projected_gravity_from_quat_wxyz(w: f64, x: f64, y: f64, z: f64) -> Optio
 #[derive(Debug, Clone)]
 pub struct ObservationBuilder {
     config: DeployConfig,
-    history: VecDeque<[f32; SINGLE_OBS_DIM]>,
+    history: VecDeque<[f32; MAX_SINGLE_OBS_DIM]>,
 }
 
 impl ObservationBuilder {
@@ -99,7 +100,8 @@ impl ObservationBuilder {
             bail!("observation inputs contain non-finite value");
         }
 
-        let mut frame = [0.0_f32; SINGLE_OBS_DIM];
+        let frame_dim = self.config.single_obs_dim();
+        let mut frame = [0.0_f32; MAX_SINGLE_OBS_DIM];
         let scales = &self.config.obs_scales;
 
         frame[0] = (ang_vel_body[0] * scales.ang_vel) as f32;
@@ -114,16 +116,47 @@ impl ObservationBuilder {
         frame[7] = (cmd_vel[1] * scales.lin_vel) as f32;
         frame[8] = (cmd_vel[2] * scales.ang_vel) as f32;
 
-        for p_idx in 0..NUM_JOINTS {
-            let hw_idx = self.config.joint_ids_map[p_idx];
-            let pos_delta = if self.config.is_wheel(hw_idx) {
-                0.0
-            } else {
-                q_hw[hw_idx] - self.config.default_joint_pos[hw_idx]
-            };
-            frame[9 + p_idx] = (pos_delta * scales.dof_pos) as f32;
-            frame[25 + p_idx] = (dq_hw[hw_idx] * scales.dof_vel) as f32;
-            frame[41 + p_idx] = last_action_policy[p_idx];
+        match self.config.obs_layout {
+            ObsLayout::Standard57 => {
+                for p_idx in 0..NUM_JOINTS {
+                    let hw_idx = self.config.joint_ids_map[p_idx];
+                    let pos_delta = if self.config.is_wheel(hw_idx) {
+                        0.0
+                    } else {
+                        q_hw[hw_idx] - self.config.default_joint_pos[hw_idx]
+                    };
+                    frame[9 + p_idx] = (pos_delta * scales.dof_pos) as f32;
+                    frame[25 + p_idx] = (dq_hw[hw_idx] * scales.dof_vel) as f32;
+                    frame[41 + p_idx] = last_action_policy[p_idx];
+                }
+            }
+            ObsLayout::ThunderW5_53 => {
+                let mut leg_slot = 0usize;
+                for p_idx in 0..NUM_JOINTS {
+                    let hw_idx = self.config.joint_ids_map[p_idx];
+                    if !self.config.is_wheel(hw_idx) {
+                        let pos_delta = q_hw[hw_idx] - self.config.default_joint_pos[hw_idx];
+                        frame[9 + leg_slot] = (pos_delta * scales.dof_pos) as f32;
+                        leg_slot += 1;
+                    }
+                    frame[21 + p_idx] = (dq_hw[hw_idx] * scales.dof_vel) as f32;
+                    frame[37 + p_idx] = last_action_policy[p_idx];
+                }
+            }
+            ObsLayout::ThunderHeight58 => {
+                frame[9] = self.config.body_height_m as f32;
+                for p_idx in 0..NUM_JOINTS {
+                    let hw_idx = self.config.joint_ids_map[p_idx];
+                    let pos_delta = if self.config.is_wheel(hw_idx) {
+                        0.0
+                    } else {
+                        q_hw[hw_idx] - self.config.default_joint_pos[hw_idx]
+                    };
+                    frame[10 + p_idx] = (pos_delta * scales.dof_pos) as f32;
+                    frame[26 + p_idx] = (dq_hw[hw_idx] * scales.dof_vel) as f32;
+                    frame[42 + p_idx] = last_action_policy[p_idx];
+                }
+            }
         }
 
         if self.history.is_empty() {
@@ -139,8 +172,8 @@ impl ObservationBuilder {
 
         let mut offset = 0;
         for slot in &self.history {
-            out[offset..offset + SINGLE_OBS_DIM].copy_from_slice(slot);
-            offset += SINGLE_OBS_DIM;
+            out[offset..offset + frame_dim].copy_from_slice(&slot[..frame_dim]);
+            offset += frame_dim;
         }
         Ok(())
     }
@@ -287,5 +320,43 @@ mod tests {
         policy_actions_to_joint_commands_into(&action, &cfg, &mut clipped_into, &mut cmds_into)
             .unwrap();
         assert_eq!(cmds_into.as_slice(), cmds.as_slice());
+    }
+
+    #[test]
+    fn thunder_53d_and_height_58d_obs_layouts_pack_exact_dimensions() {
+        let cfg53 = DeployConfig {
+            obs_layout: ObsLayout::ThunderW5_53,
+            ..DeployConfig::default()
+        };
+        cfg53.validate().unwrap();
+        let mut b53 = ObservationBuilder::new(cfg53.clone());
+        let mut q = cfg53.default_joint_pos;
+        q[0] += 0.25;
+        q[12] = 99.0; // Wheel excluded in 53D
+        let dq = [1.0; 16];
+        let mut last = [0.0_f32; 16];
+        last[15] = 0.75;
+        let obs53 = b53
+            .push_and_build([0.0; 3], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0], &q, &dq, &last)
+            .unwrap();
+        assert_eq!(obs53.len(), 53);
+        assert!((obs53[9] - 0.25).abs() < 1e-5);
+        assert!((obs53[37 + 15] - 0.75).abs() < 1e-5);
+
+        let cfg58 = DeployConfig {
+            obs_layout: ObsLayout::ThunderHeight58,
+            body_height_m: 0.30,
+            ..DeployConfig::default()
+        };
+        cfg58.validate().unwrap();
+        let mut b58 = ObservationBuilder::new(cfg58);
+        let obs58 = b58
+            .push_and_build([0.0; 3], [0.0, 0.0, -1.0], [0.5, 0.0, 0.0], &q, &dq, &last)
+            .unwrap();
+        assert_eq!(obs58.len(), 58);
+        assert!((obs58[9] - 0.30).abs() < 1e-5);
+        assert!((obs58[10] - 0.25).abs() < 1e-5);
+        assert_eq!(obs58[10 + 12], 0.0); // Wheel pos zeroed in 58D
+        assert!((obs58[42 + 15] - 0.75).abs() < 1e-5);
     }
 }

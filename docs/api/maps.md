@@ -2,7 +2,7 @@
 
 通过 `client.maps()` 访问地图列表、保存任务、Product 切换事务和已保存地图内容。地图保存由现有 SLAM 与 mapd 完成，加载和开始建图通过 ProductControl 执行。
 
-本页 `Result<T>` 为 `doso_sdk::Result<T>`，`rpc` 为 `doso_sdk::rpc`。地图保存使用 `operation_id`，Product 切换使用 `request_id`，当前运行的 Product 由 `product_session_id` 标识。[Rust 实现](../../src/maps/mod.rs) · [RPC](../../proto/maps.proto) · [消息定义](../../proto/messages/maps.proto) · [返回合同](../results.md)
+本页 `Result<T>` 为 `doso_sdk::Result<T>`，`rpc` 为 `doso_sdk::rpc`。地图保存使用 `operation_id`，Product 切换使用 `request_id`，当前运行的 Product 由 `product_session_id` 标识。[Rust 实现](../../doso-sdk/src/maps/mod.rs) · [RPC](../../proto/doso/maps.proto) · [消息定义](../../proto/doso/messages/maps.proto) · [返回合同](../results.md)
 
 ## 方法目录
 
@@ -239,7 +239,7 @@ pub async fn point_cloud(
 ) -> Result<tonic::Streaming<rpc::MapContent>>
 ```
 
-返回一次文件下载流。首条 `MapContent.value` 为 `Info`，包含 `map_id`、`size_bytes`、可选 `content_epoch` 和 `frame_id`。后续消息为 `Chunk`，按顺序拼接得到 PCD 文件。首条元数据身份、消息顺序、流正常结束及累计字节数共同构成完整读取条件，流类型由协议定义。[点云消息](../../proto/messages/maps.proto) · [Rust 下载示例](../../examples/download_map.rs)
+返回一次文件下载流。首条 `MapContent.value` 为 `Info`，包含 `map_id`、`size_bytes`、可选 `content_epoch` 和 `frame_id`。后续消息为 `Chunk`，按顺序拼接得到 PCD 文件。首条元数据身份、消息顺序、流正常结束及累计字节数共同构成完整读取条件，流类型由协议定义。[点云消息](../../proto/doso/messages/maps.proto) · [Rust 下载示例](../../doso-sdk/examples/download_map.rs)
 
 ```rust,no_run
 use doso_sdk::{rpc::map_content::Value, DosoClient};

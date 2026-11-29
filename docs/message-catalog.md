@@ -20,7 +20,7 @@
 | --- | --- | --- | --- |
 | `system` | `SystemInfo`、`HandshakeReply`、`Ping`、`Snapshot`、`ProductStatus`、`ReadinessState`、`RobotStatus`、`FaultReport` | 握手、单次查询和故障快照流 | 系统快照仅投影公开业务字段；`product_status()` 返回类型化当前模式与必要切换校验值，不包含运行配置和进程证据。故障包含来源覆盖范围，综合健康与硬件急停仍保留未知 |
 | `motion` | `BodyState`、`BodyKind`、`BodyTransition`、`BodyControlStatus`、`ProfileInfo`、`SwitchProfileRequest`、`ControlState`、`Snapshot`、`TeleopRequest`、`TeleopReply`、`TeleopVelocity` | 查询、身体状态事件流、权限与运动快照流、遥操作双向流 | 控制权与速度接现有 native 仲裁，速度回执区分队列接纳和最终输出确认，实际频率待测量 |
-| `motion` 外部运控 | `ControllerMode`、`ControllerState`、`JointCommand`、`JointTargets`、`ExternalControlRequest`、`ExternalControlReply` | 控制器查询与双向关节目标流 | 消息在 [controller.proto](../proto/messages/controller.proto) 定义；逐关节目标包含q/dq/kp/kd/tau，队列接纳与机器人帧验证分别报告，调用及关节顺序见[外部运控API](api/motion.md#自定义控制器) |
+| `motion` 外部运控 | `ControllerMode`、`ControllerState`、`JointCommand`、`JointTargets`、`ExternalControlRequest`、`ExternalControlReply` | 控制器查询与双向关节目标流 | 消息在 [controller.proto](../proto/doso/messages/controller.proto) 定义；逐关节目标包含q/dq/kp/kd/tau，队列接纳与机器人帧验证分别报告，调用及关节顺序见[外部运控API](api/motion.md#自定义控制器) |
 | `localization` | `PoseSample`、`Pose`、`Snapshot`、`LocalizationState`、`GeographicLocation`、`GeographicFix`、`GeographicState` | 查询、位姿流与 1Hz 地理位置流 | 地图位姿与 WGS84 经纬度分别表示；GNSS 保留源时间、可用状态和未知精度，无 fix 不带旧坐标；详见[地理位置 API](api/localization.md#地理位置) |
 | `maps` | `MapRecord`、`MapList`、`MapOperation`、`ProductOperation`、`MapContentInfo`、`MapContent`、`MapGrid` | 查询；点云文件为分块流 | 地图列表、保存/切换状态、PCD 读取及保存的二维栅格查询已接 mapd |
 | `navigation` | `Task`、`TaskState`、`Snapshot`、`NavigationPath`、`PlanQuery`、`PlanPreview`、`TaskSpeedLimit` | 查询、任务与路线流 | 任务有明确字段；`route()`、`watch_path()` 使用标准 XYZ 路线，旧 `path()` 和导航状态仍是通用结构 |
@@ -29,7 +29,7 @@
 
 `Snapshot.fields` 和各消息的 `details` 使用 `google.protobuf.Struct`。核心业务字段逐项固定前，调用方不能仅凭类型知道全部字段、单位和可选性。
 
-巡检消息单独位于 [messages/inspection.proto](../proto/messages/inspection.proto)，由 tasks.proto 公开导出。路线沿用既有 schema，任务消息区分接纳、执行事实和终态，详见[巡检 API](api/tasks.md#巡检路线与任务)。
+巡检消息单独位于 [messages/inspection.proto](../proto/doso/messages/inspection.proto)，由 tasks.proto 公开导出。路线沿用既有 schema，任务消息区分接纳、执行事实和终态，详见[巡检 API](api/tasks.md#巡检路线与任务)。
 
 ## 本轮新增的标准消息
 
@@ -37,27 +37,27 @@
 
 | 消息 | 定义文件 | 用途 | 接线状态与来源边界 |
 | --- | --- | --- | --- |
-| `SampleTime` | [common.proto](../proto/messages/common.proto) | 明确数据时间和时钟语义 | 公共时间格式；现有 `source_elapsed`、点云时间的含义仍按原合同解释，不能因新增类型冒充硬件采样时间 |
-| `RobotStatus`、`HealthStatus` | [system.proto](../proto/messages/system.proto) | 模式、就绪、健康、软硬件急停与原因 | `system().robot_status()` 已接模式、就绪和新鲜native软件急停；综合健康及硬件急停仍无统一来源，保持未知 |
-| `BodyControlStatus`、`BodyControlOwner` | [motion.proto](../proto/messages/motion.proto) | 身体、电机门、关键故障、源owner与lease状态 | `motion().control_status()` 直接读取Brainstem，只读且不申请控制；源无采样时间，不宣称硬件采样新鲜 |
+| `SampleTime` | [common.proto](../proto/doso/messages/common.proto) | 明确数据时间和时钟语义 | 公共时间格式；现有 `source_elapsed`、点云时间的含义仍按原合同解释，不能因新增类型冒充硬件采样时间 |
+| `RobotStatus`、`HealthStatus` | [system.proto](../proto/doso/messages/system.proto) | 模式、就绪、健康、软硬件急停与原因 | `system().robot_status()` 已接模式、就绪和新鲜native软件急停；综合健康及硬件急停仍无统一来源，保持未知 |
+| `BodyControlStatus`、`BodyControlOwner` | [motion.proto](../proto/doso/messages/motion.proto) | 身体、电机门、关键故障、源owner与lease状态 | `motion().control_status()` 直接读取Brainstem，只读且不申请控制；源无采样时间，不宣称硬件采样新鲜 |
 | `ProfileInfo`、`SwitchProfileRequest` | [motion.proto](../proto/doso/messages/motion.proto) | 当前profile、可用名称及说明，带命令身份的切换请求 | profile只读透传Brainstem。`doso-brainstem v0.0.6+` 支持 `Grounded`、`Standing`（在线平滑交接）与零速静止 `Walking` 下切换，ACK后通过独立profile查询确认 |
 | `SpeedMode`、`SpeedModeStatus`、`SetSpeedModeRequest` | [motion.proto](../proto/doso/messages/motion.proto) | 速度档位枚举（`NORMAL` / `HIGH`）、当前状态与切换请求 | 透传 Brainstem `GetSpeedMode`/`SetSpeedMode`：`NORMAL` 按策略 `command_limits` 限速，`HIGH` 放开至 `2.5 m/s` |
 | `BodyHeightStatus`、`SetBodyHeightRequest` | [motion.proto](../proto/doso/messages/motion.proto) | 机身高度状态（支持标记、当前/目标/上下限/速率）与目标高度请求 | 透传 Brainstem `GetBodyHeightStatus`/`SetBodyHeight`（`height_th3f11`：`0.15–0.44057 m`、`0.12 m/s`） |
-| `TeleopVelocity`、`TeleopRequest`、`TeleopReply` | [motion.proto](../proto/messages/motion.proto) | 机体 XY 速度 m/s、Z 轴角速度 rad/s、deadman、输入窗口与回执 | `motion().teleop()` 双向流已接 native operator session。`publish_velocity()` 不等逐条 ACK，输入携带固定过期窗口与递增序号；`send_velocity()` 可等待单条回执，`ingress_accepted` 表示 Gateway 队列接纳，`final_output_confirmed` 提供 hold/release 确认 |
-| `ReadinessState` | [system.proto](../proto/messages/system.proto) | 整体、数据、运动就绪及原因 | SDK 从现有 readiness 查询投影，不额外增加 RPC；缺失布尔值保持缺失 |
-| `ControlState` | [system.proto](../proto/messages/system.proto) | 权限空闲、owner/epoch、当前会话是否持权、hold、接收年龄与新鲜度 | 接原生 DDS `OperatorMotionStatus`。全局查询与流只读，Teleop反馈额外匹配会话身份。过期时available/held_by_client/holding缺失；available仅表示原生权限空闲，申请结果以ACK为准 |
-| `BatteryState` | [system.proto](../proto/messages/system.proto) | 电量百分比、充电状态、电压 V、电流 A、温度 °C；电流正值表示放电 | 真实 BMS 来源尚未确认；只定义格式，不从电机母线电压推算电量，不填虚构数据 |
-| `Fault`、`FaultSeverity`、`FaultReport` | [system.proto](../proto/messages/system.proto) | 当前故障、等级与已观察/不可用来源 | `faults/watch_faults`接driver控制、driver健康、navigation控制循环三个来源。无已知故障时health为UNKNOWN，电机关闭属于正常输出门状态；BMS与原始电机完整故障上报仍待接入 |
-| `VelocitySample` | [motion.proto](../proto/messages/motion.proto) | 线速度与角速度 | `velocity/watch_velocity` 已接定位里程计输入的body三轴线速度和角速度，含source与接收年龄；源时间未知时保持缺失 |
-| `OdometrySample` | [motion.proto](../proto/messages/motion.proto) | 连续运动位姿与速度 | `odometry/watch_odometry` 已接定位里程计缓存，订阅按10Hz交付（real原生来源为SLAM），含完整姿态与body三轴速度、source及接收年龄；源时钟域未知时time缺失 |
-| `LocalizationState` | [localization.proto](../proto/messages/localization.proto) | 定位状态、当前地图、就绪、新鲜度与原因 | `localization().state()` 已映射现有定位 owner，未知状态保留 `source_state`，未知时间或布尔值保持缺失 |
-| `MapGrid` | [maps.proto](../proto/messages/maps.proto) | 栅格地图：地图 ID、内容代次、宽高、米制分辨率、原点、坐标系与 cells | `maps().grid()` 已接 mapd 保存产物；cells 自原点按行存储，x 先变化再变化 y，0–100 为占据值，255 表示未知；源无采样时间 |
-| `NavigationPath` | [navigation.proto](../proto/messages/navigation.proto) | 导航路线 | `route()` 和 `watch_path()` 读取地图坐标系缓存；旧兼容路径上游可能将缺少的高度填零，不能一概视作实测高度 |
-| `CameraCalibration` | [observations.proto](../proto/messages/observations.proto) | 源彩色图尺寸、焦距、主点、坐标系及畸变 | `camera_calibration()` 已接已发布的相机内参；缺来源返回 UNAVAILABLE，不能直接视为旋转后 JPEG 的标定 |
-| `CameraInfo` | [observations.proto](../proto/messages/observations.proto) | 相机设备与成像信息 | 编码已知为JPEG；ID、尺寸和坐标系为optional，来源未知时为None |
-| `CameraSample` | [observations.proto](../proto/messages/observations.proto) | 复用 `CameraFrame` 和 `CameraInfo`，附带时间和可选帧序号 | 查询和流已接 JPEG 来源；流序号为服务发布计数，时间和尺寸等未知信息未接入，需设备验收 |
-| `LightSample` | [observations.proto](../proto/messages/observations.proto) | 光照强度 lux 和时间 | 仅定义格式，传感器支持和真实来源待确认 |
-| `TaskRunState`、`TaskRunStatus` | [tasks.proto](../proto/messages/tasks.proto) | 高层任务运行状态 | SDK 从当前 AgentPlanner 查询或 `Run` 流解析状态、原因与摘要。当前 run 的 50Hz 快照流已接通，历史查询、统一任务类型、阶段与进度仍待来源支持 |
+| `TeleopVelocity`、`TeleopRequest`、`TeleopReply` | [motion.proto](../proto/doso/messages/motion.proto) | 机体 XY 速度 m/s、Z 轴角速度 rad/s、deadman、输入窗口与回执 | `motion().teleop()` 双向流已接 native operator session。`publish_velocity()` 不等逐条 ACK，输入携带固定过期窗口与递增序号；`send_velocity()` 可等待单条回执，`ingress_accepted` 表示 Gateway 队列接纳，`final_output_confirmed` 提供 hold/release 确认 |
+| `ReadinessState` | [system.proto](../proto/doso/messages/system.proto) | 整体、数据、运动就绪及原因 | SDK 从现有 readiness 查询投影，不额外增加 RPC；缺失布尔值保持缺失 |
+| `ControlState` | [system.proto](../proto/doso/messages/system.proto) | 权限空闲、owner/epoch、当前会话是否持权、hold、接收年龄与新鲜度 | 接原生 DDS `OperatorMotionStatus`。全局查询与流只读，Teleop反馈额外匹配会话身份。过期时available/held_by_client/holding缺失；available仅表示原生权限空闲，申请结果以ACK为准 |
+| `BatteryState` | [system.proto](../proto/doso/messages/system.proto) | 电量百分比、充电状态、电压 V、电流 A、温度 °C；电流正值表示放电 | 真实 BMS 来源尚未确认；只定义格式，不从电机母线电压推算电量，不填虚构数据 |
+| `Fault`、`FaultSeverity`、`FaultReport` | [system.proto](../proto/doso/messages/system.proto) | 当前故障、等级与已观察/不可用来源 | `faults/watch_faults`接driver控制、driver健康、navigation控制循环三个来源。无已知故障时health为UNKNOWN，电机关闭属于正常输出门状态；BMS与原始电机完整故障上报仍待接入 |
+| `VelocitySample` | [motion.proto](../proto/doso/messages/motion.proto) | 线速度与角速度 | `velocity/watch_velocity` 已接定位里程计输入的body三轴线速度和角速度，含source与接收年龄；源时间未知时保持缺失 |
+| `OdometrySample` | [motion.proto](../proto/doso/messages/motion.proto) | 连续运动位姿与速度 | `odometry/watch_odometry` 已接定位里程计缓存，订阅按10Hz交付（real原生来源为SLAM），含完整姿态与body三轴速度、source及接收年龄；源时钟域未知时time缺失 |
+| `LocalizationState` | [localization.proto](../proto/doso/messages/localization.proto) | 定位状态、当前地图、就绪、新鲜度与原因 | `localization().state()` 已映射现有定位 owner，未知状态保留 `source_state`，未知时间或布尔值保持缺失 |
+| `MapGrid` | [maps.proto](../proto/doso/messages/maps.proto) | 栅格地图：地图 ID、内容代次、宽高、米制分辨率、原点、坐标系与 cells | `maps().grid()` 已接 mapd 保存产物；cells 自原点按行存储，x 先变化再变化 y，0–100 为占据值，255 表示未知；源无采样时间 |
+| `NavigationPath` | [navigation.proto](../proto/doso/messages/navigation.proto) | 导航路线 | `route()` 和 `watch_path()` 读取地图坐标系缓存；旧兼容路径上游可能将缺少的高度填零，不能一概视作实测高度 |
+| `CameraCalibration` | [observations.proto](../proto/doso/messages/observations.proto) | 源彩色图尺寸、焦距、主点、坐标系及畸变 | `camera_calibration()` 已接已发布的相机内参；缺来源返回 UNAVAILABLE，不能直接视为旋转后 JPEG 的标定 |
+| `CameraInfo` | [observations.proto](../proto/doso/messages/observations.proto) | 相机设备与成像信息 | 编码已知为JPEG；ID、尺寸和坐标系为optional，来源未知时为None |
+| `CameraSample` | [observations.proto](../proto/doso/messages/observations.proto) | 复用 `CameraFrame` 和 `CameraInfo`，附带时间和可选帧序号 | 查询和流已接 JPEG 来源；流序号为服务发布计数，时间和尺寸等未知信息未接入，需设备验收 |
+| `LightSample` | [observations.proto](../proto/doso/messages/observations.proto) | 光照强度 lux 和时间 | 仅定义格式，传感器支持和真实来源待确认 |
+| `TaskRunState`、`TaskRunStatus` | [tasks.proto](../proto/doso/messages/tasks.proto) | 高层任务运行状态 | SDK 从当前 AgentPlanner 查询或 `Run` 流解析状态、原因与摘要。当前 run 的 50Hz 快照流已接通，历史查询、统一任务类型、阶段与进度仍待来源支持 |
 
 地图已有 `MapRecord`、`MapOperation`、`ProductOperation` 和内容块等类型；`MapGrid` 已接 mapd 的保存栅格产物。统一建图状态仍需继续接线。
 

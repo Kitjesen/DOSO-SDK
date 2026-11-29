@@ -2,7 +2,7 @@
 
 通过 `robot.system()` 取得 `System<'_>`。本领域提供身份快照与系统查询，方法中的 `Result<T>` 为 `doso_sdk::Result<T>`，消息位于 `doso_sdk::rpc`。
 
-源码与消息定义分别见 [System](../../src/system/mod.rs)、[类型化状态](../../src/system/status.rs)、[就绪转换](../../src/system/readiness.rs)和[系统消息](../../proto/messages/system.proto)。
+源码与消息定义分别见 [System](../../doso-sdk/src/system/mod.rs)、[类型化状态](../../doso-sdk/src/system/status.rs)、[就绪转换](../../doso-sdk/src/system/readiness.rs)和[系统消息](../../proto/doso/messages/system.proto)。
 
 ## 方法索引
 
@@ -118,7 +118,7 @@ pub async fn watch_faults(&self) -> Result<tonic::Streaming<rpc::FaultReport>>
 
 按目标最高 50 Hz 持续读取上述快照，各来源实际更新可能更慢。重复快照表达当前已知故障与覆盖，流中断通过 `tonic::Status` 返回。该流只保留当前投影，历史故障记录由应用按需维护。订阅沿用 API key，调用者通过丢弃流释放订阅。
 
-源码见[故障查询与订阅](../../src/system/faults.rs)。
+源码见[故障查询与订阅](../../doso-sdk/src/system/faults.rs)。
 
 ## 就绪与能力
 

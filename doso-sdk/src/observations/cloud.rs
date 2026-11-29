@@ -62,13 +62,39 @@ impl rpc::CloudFrame {
         if data[5] & !1 != 0 {
             return Err(Error::protocol("unsupported point-cloud flags"));
         }
-        let read_u32 = |offset| u32::from_le_bytes(data[offset..offset + 4].try_into().unwrap());
-        let read_f32 = |offset| f32::from_le_bytes(data[offset..offset + 4].try_into().unwrap());
-        let header_size = usize::from(u16::from_le_bytes(data[6..8].try_into().unwrap()));
-        let count = read_u32(8) as usize;
-        let scale = read_f32(12);
-        let origin = [read_f32(16), read_f32(20), read_f32(24)];
-        let stamp_s = f64::from_le_bytes(data[36..44].try_into().unwrap());
+        let read_u16 = |offset| -> Result<u16> {
+            let bytes: [u8; 2] = data
+                .get(offset..offset + 2)
+                .and_then(|s| s.try_into().ok())
+                .ok_or_else(|| Error::protocol("truncated point-cloud u16 header field"))?;
+            Ok(u16::from_le_bytes(bytes))
+        };
+        let read_u32 = |offset| -> Result<u32> {
+            let bytes: [u8; 4] = data
+                .get(offset..offset + 4)
+                .and_then(|s| s.try_into().ok())
+                .ok_or_else(|| Error::protocol("truncated point-cloud u32 header field"))?;
+            Ok(u32::from_le_bytes(bytes))
+        };
+        let read_f32 = |offset| -> Result<f32> {
+            let bytes: [u8; 4] = data
+                .get(offset..offset + 4)
+                .and_then(|s| s.try_into().ok())
+                .ok_or_else(|| Error::protocol("truncated point-cloud f32 header field"))?;
+            Ok(f32::from_le_bytes(bytes))
+        };
+        let read_f64 = |offset| -> Result<f64> {
+            let bytes: [u8; 8] = data
+                .get(offset..offset + 8)
+                .and_then(|s| s.try_into().ok())
+                .ok_or_else(|| Error::protocol("truncated point-cloud f64 header field"))?;
+            Ok(f64::from_le_bytes(bytes))
+        };
+        let header_size = usize::from(read_u16(6)?);
+        let count = read_u32(8)? as usize;
+        let scale = read_f32(12)?;
+        let origin = [read_f32(16)?, read_f32(20)?, read_f32(24)?];
+        let stamp_s = read_f64(36)?;
         if !scale.is_finite()
             || scale <= 0.0
             || !origin.iter().all(|value| value.is_finite())
@@ -120,8 +146,8 @@ impl rpc::CloudFrame {
             points,
             colors,
             frame_id,
-            epoch: read_u32(28),
-            sequence: read_u32(32),
+            epoch: read_u32(28)?,
+            sequence: read_u32(32)?,
             stamp_s,
             stream_kind,
             scale_m: scale,

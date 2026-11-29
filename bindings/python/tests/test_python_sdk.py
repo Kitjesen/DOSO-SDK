@@ -29,6 +29,8 @@ class PythonSdkTest(unittest.TestCase):
             with RobotClient.connect(endpoint, timeout_ms=3000) as robot:
                 self.assertIs(DosoClient, RobotClient)
                 robot.ping()
+                robot.reconnect()
+                robot.ping()
                 self.assertEqual(robot.firmware_version, "doso-ffi-test")
                 self.assertEqual(robot.robot_id, "8f7e1c62-0a4d-4b89-96e2-6c47b03db1a5")
 

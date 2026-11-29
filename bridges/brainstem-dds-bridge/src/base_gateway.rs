@@ -67,6 +67,7 @@ impl Default for BaseGatewayConfig {
 pub struct BaseGatewayService {
     config: Arc<BaseGatewayConfig>,
     brainstem: Arc<Mutex<Option<Arc<MotionBoardClient>>>>,
+    shm_cmd_writer: Arc<std::sync::Mutex<Option<ExternalCmdWriter>>>,
 }
 
 impl BaseGatewayService {
@@ -74,6 +75,38 @@ impl BaseGatewayService {
         Self {
             config: Arc::new(config),
             brainstem: Arc::new(Mutex::new(None)),
+            shm_cmd_writer: Arc::new(std::sync::Mutex::new(None)),
+        }
+    }
+
+    fn ensure_shm_cmd_writer(&self) -> bool {
+        if !self.config.shm_enabled {
+            return false;
+        }
+        let mut guard = self
+            .shm_cmd_writer
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if guard.is_some() {
+            return true;
+        }
+        match ExternalCmdWriter::open(&self.config.shm_cmd_name) {
+            Ok(writer) => {
+                tracing::info!(
+                    shm = %self.config.shm_cmd_name,
+                    "opened shared POSIX SHM external MIT command writer (control plane stays on gRPC)"
+                );
+                *guard = Some(writer);
+                true
+            }
+            Err(err) => {
+                tracing::warn!(
+                    shm = %self.config.shm_cmd_name,
+                    error = %err,
+                    "failed to open SHM external command writer; falling back to gRPC frame relay"
+                );
+                false
+            }
         }
     }
 
@@ -1017,28 +1050,8 @@ impl doso::motion_server::Motion for BaseGatewayService {
             req_id.clone()
         };
         let session_id_hash = doso_shm_ipc::fnv1a_64(session_id_for_hash.as_bytes());
-        let mut shm_cmd_writer = if self.config.shm_enabled {
-            match ExternalCmdWriter::open(&self.config.shm_cmd_name) {
-                Ok(writer) => {
-                    tracing::info!(
-                        shm = %self.config.shm_cmd_name,
-                        session_id = %session_id_for_hash,
-                        "opened POSIX SHM external MIT command writer (control plane stays on gRPC)"
-                    );
-                    Some(writer)
-                }
-                Err(err) => {
-                    tracing::warn!(
-                        shm = %self.config.shm_cmd_name,
-                        error = %err,
-                        "failed to open SHM external command writer; falling back to gRPC frame relay"
-                    );
-                    None
-                }
-            }
-        } else {
-            None
-        };
+        let use_shm_writer = self.ensure_shm_cmd_writer();
+        let shm_cmd_writer = Arc::clone(&self.shm_cmd_writer);
 
         let init_reply = doso::ExternalControlReply {
             request_id: req_id,
@@ -1133,30 +1146,39 @@ impl doso::motion_server::Motion for BaseGatewayService {
                                 }
                             }
                             Some(doso::external_control_request::Action::Frame(targets)) => {
-                                if let (Some(shm_writer), true) =
-                                    (&mut shm_cmd_writer, targets.joints.len() == 16)
-                                {
-                                    let mut payload = DosoExternalCmdPayload {
-                                        session_id_hash,
-                                        input_window: req.input_window,
-                                        sequence: req.sequence,
-                                        monotonic_us: doso_shm_ipc::monotonic_us(),
-                                        ..Default::default()
-                                    };
-                                    for (i, j) in targets.joints.iter().enumerate() {
-                                        payload.q[i] = j.q;
-                                        payload.dq[i] = j.dq;
-                                        payload.kp[i] = j.kp;
-                                        payload.kd[i] = j.kd;
-                                        payload.tau[i] = j.tau;
-                                    }
-                                    if let Err(err) = shm_writer.publish(&payload) {
-                                        tracing::warn!(
-                                            error = %err,
-                                            "SHM external command publish failed"
-                                        );
+                                let wrote_shm = if use_shm_writer && targets.joints.len() == 16 {
+                                    let mut guard = shm_cmd_writer
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner());
+                                    if let Some(shm_writer) = guard.as_mut() {
+                                        let mut payload = DosoExternalCmdPayload {
+                                            session_id_hash,
+                                            input_window: req.input_window,
+                                            sequence: req.sequence,
+                                            monotonic_us: doso_shm_ipc::monotonic_us(),
+                                            ..Default::default()
+                                        };
+                                        for (i, j) in targets.joints.iter().enumerate() {
+                                            payload.q[i] = j.q;
+                                            payload.dq[i] = j.dq;
+                                            payload.kp[i] = j.kp;
+                                            payload.kd[i] = j.kd;
+                                            payload.tau[i] = j.tau;
+                                        }
+                                        if let Err(err) = shm_writer.publish(&payload) {
+                                            tracing::warn!(
+                                                error = %err,
+                                                "SHM external command publish failed"
+                                            );
+                                        }
+                                        true
+                                    } else {
+                                        false
                                     }
                                 } else {
+                                    false
+                                };
+                                if !wrote_shm {
                                     let mapped: Vec<mb::ExternalJointCommand> = targets
                                         .joints
                                         .into_iter()
@@ -1648,14 +1670,28 @@ impl doso::motion_server::Motion for BaseGatewayService {
         let req_id = Self::require_command(&cmd)?.to_string();
         let mb = self.client().await?;
         mb.damp().await.map_err(map_sdk_err)?;
-        Ok(Response::new(Self::receipt(req_id, "stop_requested")))
+        Ok(Response::new(Self::receipt(
+            req_id,
+            "emergency_stop_requested",
+        )))
     }
 
     async fn stop_motion(
         &self,
         request: Request<doso::Command>,
     ) -> std::result::Result<Response<doso::Receipt>, Status> {
-        self.stop(request).await
+        self.check_auth(&request)?;
+        let cmd = request.into_inner();
+        let req_id = Self::require_command(&cmd)?.to_string();
+        let mb = self.client().await?;
+        match mb.stop_walk().await {
+            Ok(()) => Ok(Response::new(Self::receipt(req_id, "stop_requested"))),
+            Err(err) if err.code() == tonic::Code::Unimplemented => {
+                mb.damp().await.map_err(map_sdk_err)?;
+                Ok(Response::new(Self::receipt(req_id, "stop_requested")))
+            }
+            Err(err) => Err(map_sdk_err(err)),
+        }
     }
 
     async fn clear_emergency_stop(
@@ -1665,7 +1701,23 @@ impl doso::motion_server::Motion for BaseGatewayService {
         self.check_auth(&request)?;
         let cmd = request.into_inner();
         let req_id = Self::require_command(&cmd)?.to_string();
-        Ok(Response::new(Self::receipt(req_id, "acknowledged")))
+        let mb = self.client().await?;
+        let mut status = mb.control_status().await.map_err(map_sdk_err)?;
+        if status.critical_motor_fault {
+            mb.clear_motor_fault(Vec::new())
+                .await
+                .map_err(map_sdk_err)?;
+            status = mb.control_status().await.map_err(map_sdk_err)?;
+        }
+        if status.critical_motor_fault {
+            return Err(Status::failed_precondition(
+                "critical motor fault persists after clear_motor_fault",
+            ));
+        }
+        Ok(Response::new(Self::receipt(
+            req_id,
+            "emergency_stop_cleared",
+        )))
     }
 
     async fn resume(
@@ -1971,14 +2023,35 @@ impl doso::motion_server::Motion for BaseGatewayService {
             loop {
                 tokio::select! {
                     _ = tick.tick() => {
+                        let mut lease_lost_status: Option<mb::ControlStatus> = None;
                         if let Some(lease) = &mut active_lease {
                             if moving && last_vel_at.is_some_and(|t| t.elapsed() >= watchdog) {
                                 let _ = paced_walk(&mb, lease, mb::Vector3 { x: 0.0, y: 0.0, z: 0.0 }).await;
                                 moving = false;
                             }
-                            let _ = mb.renew_control_lease(lease.token.clone()).await;
+                            match mb.renew_control_lease(lease.token.clone()).await {
+                                Ok(renewed) if renewed.accepted => {}
+                                Ok(renewed) => {
+                                    tracing::warn!(
+                                        reason = %reject_label(renewed.reason),
+                                        "teleop lease lost during renewal; clearing active lease"
+                                    );
+                                    active_lease = None;
+                                    moving = false;
+                                    lease_lost_status = renewed.status;
+                                }
+                                Err(err) => {
+                                    tracing::warn!(error = %err, "teleop lease renewal RPC failed; clearing active lease");
+                                    active_lease = None;
+                                    moving = false;
+                                }
+                            }
                         }
-                        if let Ok(st) = mb.control_status().await {
+                        let st_opt = match lease_lost_status {
+                            Some(st) => Some(st),
+                            None => mb.control_status().await.ok(),
+                        };
+                        if let Some(st) = st_opt {
                             let _ = tx.try_send(Ok(doso::TeleopReply {
                                 request_id: String::new(),
                                 accepted: true,
@@ -2012,6 +2085,11 @@ impl doso::motion_server::Motion for BaseGatewayService {
                                 }
                             }
                             Some(doso::teleop_request::Action::Claim(_)) => {
+                                if let Some(mut old) = active_lease.take() {
+                                    let _ = paced_walk(&mb, &mut old, mb::Vector3 { x: 0.0, y: 0.0, z: 0.0 }).await;
+                                    let _ = mb.release_control(old.token).await;
+                                    moving = false;
+                                }
                                 match acquire_and_ack_zero(&mb, &brainstem_client_id).await {
                                     Ok((lease, maybe_active)) => {
                                         reply.accepted = lease.accepted;
@@ -2041,6 +2119,7 @@ impl doso::motion_server::Motion for BaseGatewayService {
                                         }
                                     }
                                 }
+                                let mut drop_lease = false;
                                 if let Some(lease) = &mut active_lease {
                                     let (vx, vy, wz) = if vel.deadman {
                                         (vel.vx_m_s, vel.vy_m_s, vel.yaw_rad_s)
@@ -2055,14 +2134,26 @@ impl doso::motion_server::Motion for BaseGatewayService {
                                             if ack.accepted {
                                                 last_vel_at = Some(Instant::now());
                                                 moving = vx.abs() > 1e-6 || vy.abs() > 1e-6 || wz.abs() > 1e-6;
+                                            } else if matches!(
+                                                mb::CommandRejectReason::try_from(ack.reason),
+                                                Ok(mb::CommandRejectReason::Preempted
+                                                    | mb::CommandRejectReason::LeaseExpired
+                                                    | mb::CommandRejectReason::LeaseMissing
+                                                    | mb::CommandRejectReason::ControlBusy)
+                                            ) {
+                                                drop_lease = true;
+                                                moving = false;
                                             }
-                                            reply.control = ack.status.as_ref().map(|s| map_status_to_control_state(s, true));
+                                            reply.control = ack.status.as_ref().map(|s| map_status_to_control_state(s, !drop_lease));
                                         }
                                         Err(err) => {
                                             reply.accepted = false;
                                             reply.reason = err.message;
                                         }
                                     }
+                                }
+                                if drop_lease {
+                                    active_lease = None;
                                 }
                             }
                             Some(doso::teleop_request::Action::Hold(_)) => {
@@ -2615,6 +2706,7 @@ impl doso::voice_server::Voice for BaseGatewayService {
 mod tests {
     use super::*;
     use doso_sdk::{Code, JointCommand, RobotClient};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Mutex as StdMutex;
 
     #[derive(Default)]
@@ -2625,6 +2717,9 @@ mod tests {
         ext_frames: Arc<StdMutex<Vec<mb::ExternalFrame>>>,
         profile: StdMutex<String>,
         speed_mode: StdMutex<i32>,
+        preempted: AtomicBool,
+        critical_fault: AtomicBool,
+        sticky_fault: AtomicBool,
     }
 
     #[tonic::async_trait]
@@ -2639,7 +2734,8 @@ mod tests {
             tokio_stream::wrappers::ReceiverStream<std::result::Result<mb::Joint, Status>>;
 
         async fn walk(&self, _: Request<mb::Vector3>) -> std::result::Result<Response<()>, Status> {
-            Err(Status::unimplemented("unused"))
+            self.calls.lock().unwrap().push("walk".into());
+            Ok(Response::new(()))
         }
 
         async fn walk_checked(
@@ -2690,6 +2786,15 @@ mod tests {
             &self,
             request: Request<mb::ControlLeaseRequest>,
         ) -> std::result::Result<Response<mb::ControlLease>, Status> {
+            if self.preempted.load(Ordering::Relaxed) {
+                return Ok(Response::new(mb::ControlLease {
+                    accepted: false,
+                    token: String::new(),
+                    lease_duration_ms: 0,
+                    reason: mb::CommandRejectReason::Preempted as i32,
+                    status: Some(self.status_msg()),
+                }));
+            }
             Ok(Response::new(mb::ControlLease {
                 accepted: true,
                 token: request.into_inner().token,
@@ -2931,9 +3036,9 @@ mod tests {
                 supported: true,
                 current_height_m: height_m,
                 target_height_m: height_m,
-                min_height_m: 0.25,
-                max_height_m: 0.50,
-                rate_mps: 0.05,
+                min_height_m: 0.15,
+                max_height_m: 0.44057,
+                rate_mps: 0.12,
             }))
         }
 
@@ -2943,11 +3048,11 @@ mod tests {
         ) -> std::result::Result<Response<mb::BodyHeightStatus>, Status> {
             Ok(Response::new(mb::BodyHeightStatus {
                 supported: true,
-                current_height_m: 0.375,
-                target_height_m: 0.375,
-                min_height_m: 0.25,
-                max_height_m: 0.50,
-                rate_mps: 0.05,
+                current_height_m: 0.44057,
+                target_height_m: 0.44057,
+                min_height_m: 0.15,
+                max_height_m: 0.44057,
+                rate_mps: 0.12,
             }))
         }
 
@@ -3013,6 +3118,9 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push(format!("clear_fault:{:?}", request.into_inner().joint_ids));
+            if !self.sticky_fault.load(Ordering::Relaxed) {
+                self.critical_fault.store(false, Ordering::Relaxed);
+            }
             Ok(Response::new(()))
         }
 
@@ -3128,9 +3236,13 @@ mod tests {
                     gesture_name: String::new(),
                 }),
                 motor_output_enabled: true,
-                owner: mb::ControlOwner::Grpc as i32,
-                critical_motor_fault: false,
-                grpc_lease_active: true,
+                owner: if self.preempted.load(Ordering::Relaxed) {
+                    mb::ControlOwner::Yunzhuo as i32
+                } else {
+                    mb::ControlOwner::Grpc as i32
+                },
+                critical_motor_fault: self.critical_fault.load(Ordering::Relaxed),
+                grpc_lease_active: !self.preempted.load(Ordering::Relaxed),
                 lease_remaining_ms: 400,
                 last_accepted_sequence: 1,
                 last_decision: mb::CommandRejectReason::None as i32,
@@ -3570,6 +3682,67 @@ mod tests {
         assert_eq!(mb_svc.ext_frames.lock().unwrap().len(), 0);
 
         assert!(ext.close(None).await.unwrap().accepted);
+        let _ = gw_stop.send(());
+        gw_task.await.unwrap().unwrap();
+        let _ = mb_stop.send(());
+        mb_task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn teleop_preemption_clears_lease_and_stop_clear_estop_distinguish_safety() {
+        let (mb_url, mb_svc, mb_stop, mb_task) = spawn_mock_brainstem().await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (gw_stop, gw_rx) = oneshot::channel();
+        let gw_cfg = BaseGatewayConfig {
+            brainstem_endpoint: mb_url,
+            ..BaseGatewayConfig::default()
+        };
+        let (addr, gw_task) =
+            spawn_base_gateway_on_listener(BaseGatewayService::new(gw_cfg), listener, gw_rx)
+                .await
+                .unwrap();
+
+        let robot = RobotClient::connect(format!("http://{addr}"))
+            .await
+            .unwrap();
+
+        // 1. Motion::stop uses graceful zero-walk; emergency_stop uses Damp.
+        robot.motion().stop(None).await.unwrap();
+        robot.motion().emergency_stop(None).await.unwrap();
+        {
+            let calls = mb_svc.calls.lock().unwrap();
+            assert!(calls.contains(&"walk".to_string()));
+            assert!(calls.contains(&"damp".to_string()));
+        }
+
+        // 2. clear_emergency_stop clears recoverable fault and rejects persistent critical fault.
+        mb_svc.critical_fault.store(true, Ordering::Relaxed);
+        robot.motion().clear_emergency_stop(None).await.unwrap();
+        assert!(!mb_svc.critical_fault.load(Ordering::Relaxed));
+
+        mb_svc.sticky_fault.store(true, Ordering::Relaxed);
+        mb_svc.critical_fault.store(true, Ordering::Relaxed);
+        let err = robot.motion().clear_emergency_stop(None).await.unwrap_err();
+        assert_eq!(err.code(), Code::FailedPrecondition);
+        mb_svc.sticky_fault.store(false, Ordering::Relaxed);
+        mb_svc.critical_fault.store(false, Ordering::Relaxed);
+
+        // 3. Teleop renewal preemption must clear held_by_client on status updates.
+        let teleop = robot.motion().claim_control(None).await.unwrap();
+        mb_svc.preempted.store(true, Ordering::Relaxed);
+        let mut saw_unheld = false;
+        for _ in 0..30 {
+            if let Ok(Some(st)) = teleop.control_state() {
+                if st.held_by_client == Some(false) {
+                    saw_unheld = true;
+                    break;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert!(saw_unheld, "teleop preemption must drop held_by_client");
+        drop(teleop);
+
         let _ = gw_stop.send(());
         gw_task.await.unwrap().unwrap();
         let _ = mb_stop.send(());

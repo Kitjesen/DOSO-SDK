@@ -2,7 +2,7 @@
 
 通过 `client.navigation()` 访问导航领域。机器人侧导航 owner 负责目标、规划、任务生命周期和最终运动仲裁，SDK 负责提交请求、接收状态和关联任务身份。目标位姿使用 `map` 坐标系，位置单位为 m，`yaw` 单位为 rad。
 
-本页签名中的 `Result<T>` 为 `doso_sdk::Result<T>`，`rpc` 为 `doso_sdk::rpc`。`CommandReceipt` 是协议 `Receipt` 的公共别名。参数、消息和错误详情分别由源码、协议及公共合同维护。[Rust 实现](../../src/navigation/mod.rs) · [任务控制实现](../../src/navigation/control.rs) · [协议](../../proto/navigation.proto) · [消息](../../proto/messages/navigation.proto) · [返回码与状态](../results.md)
+本页签名中的 `Result<T>` 为 `doso_sdk::Result<T>`，`rpc` 为 `doso_sdk::rpc`。`CommandReceipt` 是协议 `Receipt` 的公共别名。参数、消息和错误详情分别由源码、协议及公共合同维护。[Rust 实现](../../doso-sdk/src/navigation/mod.rs) · [任务控制实现](../../doso-sdk/src/navigation/control.rs) · [协议](../../proto/doso/navigation.proto) · [消息](../../proto/doso/messages/navigation.proto) · [返回码与状态](../results.md)
 
 ## 方法目录
 
@@ -17,7 +17,7 @@
 
 ## 可运行导航流程
 
-[`examples/navigate.rs`](../../examples/navigate.rs) 提交一次目标，打印 `request_id` 和接纳回执中的 `task_id`，再等待同一任务的终态：
+[`examples/navigate.rs`](../../doso-sdk/examples/navigate.rs) 提交一次目标，打印 `request_id` 和接纳回执中的 `task_id`，再等待同一任务的终态：
 
 ```text
 cargo run --example navigate -- --help
@@ -297,7 +297,7 @@ async fn read_route(robot: &DosoClient) -> Result<(), Box<dyn std::error::Error>
 | XYZ 规划预览 | 本地真实 gRPC 调用保留三维路径、起点、目标、距离、耗时与不可用原因；不调用运动提交入口 | 真机活动地图下的成路、障碍与高差表现 |
 | 任务速度调整 | 本地真实 gRPC 调用保留 native ACK、请求和任务身份；控制租约拒绝有效；Rust 合同覆盖身份错配 | 真机执行中的限速效果及安全约束 |
 
-2026-11-13，LingTu `tests/gateway/test_grpc_navigation_options.py` 与既有 `tests/gateway/test_grpc_sdk.py` 共 **70 项通过**，其中新导航测试 17 项。测试使用本机 gRPC 服务与注入 owner，没有连接或控制真实机器狗。Rust 客户端合同在 [`tests/grpc/navigation.rs`](../../tests/grpc/navigation.rs) 维护；全库构建与测试结果统一记录在 [`TESTING.md`](../../TESTING.md)。
+2026-11-13，LingTu `tests/gateway/test_grpc_navigation_options.py` 与既有 `tests/gateway/test_grpc_sdk.py` 共 **70 项通过**，其中新导航测试 17 项。测试使用本机 gRPC 服务与注入 owner，没有连接或控制真实机器狗。Rust 客户端合同在 [`tests/grpc/navigation.rs`](../../doso-sdk/tests/grpc/navigation.rs) 维护；全库构建与测试结果统一记录在 [`TESTING.md`](../../TESTING.md)。
 
 ## 常见失败
 

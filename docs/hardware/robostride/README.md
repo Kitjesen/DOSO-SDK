@@ -40,6 +40,6 @@
 
 ## 4. 对应代码实现
 
-- [robostride.rs](../../../runtime/src/hardware/robostride.rs)
-- [socketcan.rs](../../../runtime/src/hardware/socketcan.rs)
-- [thunder_v4.yaml](../../../runtime/config/thunder_v4.yaml)
+- `robostride.rs`
+- `socketcan.rs`
+- `thunder_v4.yaml`

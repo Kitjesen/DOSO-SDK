@@ -2,7 +2,7 @@
 
 通过 `client.tasks()` 向现有任务 owner 提交自然语言指令，查询、订阅或取消当前运行任务。指令可能触发导航等机器人操作，执行能力和控制分类由机器人侧任务 owner 提供。
 
-本页 `Result<T>` 为 `doso_sdk::Result<T>`，`rpc` 为 `doso_sdk::rpc`。`run_id` 标识高层任务运行，导航子任务使用自己的 `task_id`。请求身份、Run 状态和机器人运动状态分别保留。[Rust 实现](../../src/tasks/mod.rs) · [状态解析](../../src/tasks/state.rs) · [订阅](../../src/tasks/watch.rs) · [RPC](../../proto/tasks.proto) · [消息](../../proto/messages/tasks.proto)
+本页 `Result<T>` 为 `doso_sdk::Result<T>`，`rpc` 为 `doso_sdk::rpc`。`run_id` 标识高层任务运行，导航子任务使用自己的 `task_id`。请求身份、Run 状态和机器人运动状态分别保留。[Rust 实现](../../doso-sdk/src/tasks/mod.rs) · [状态解析](../../doso-sdk/src/tasks/state.rs) · [订阅](../../doso-sdk/src/tasks/watch.rs) · [RPC](../../proto/doso/tasks.proto) · [消息](../../proto/doso/messages/tasks.proto)
 
 ## 方法目录
 
@@ -207,7 +207,7 @@ async fn request_run_cancel(robot: &DosoClient, run_id: &str) -> doso_sdk::Resul
 
 ## 巡检路线与任务
 
-巡检通过 `tasks()` 访问，复用 LingTu 已有巡检路线、原生 `nav.inspection`、任务时间线与证据录制事务。SDK 调用不会创建另一套巡检执行器，也不经过 HTTP 网络转发。[Rust实现](../../src/tasks/inspection.rs) · [消息](../../proto/messages/inspection.proto)
+巡检通过 `tasks()` 访问，复用 LingTu 已有巡检路线、原生 `nav.inspection`、任务时间线与证据录制事务。SDK 调用不会创建另一套巡检执行器，也不经过 HTTP 网络转发。[Rust实现](../../doso-sdk/src/tasks/inspection.rs) · [消息](../../proto/doso/messages/inspection.proto)
 
 ### 路线方法
 

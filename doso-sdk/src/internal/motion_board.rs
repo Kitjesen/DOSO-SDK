@@ -227,6 +227,19 @@ impl MotionBoardClient {
         )
     }
 
+    /// Issue a zero-velocity walk command without dropping to damped/grounded posture.
+    pub async fn stop_walk(&self) -> Result<()> {
+        read(
+            rpc::robot_control_client::RobotControlClient::new(self.channel.clone())
+                .walk(self.request(rpc::Vector3 {
+                    x: 0.0,
+                    y: 0.0,
+                    z: 0.0,
+                }))
+                .await,
+        )
+    }
+
     pub async fn acquire_control(&self, client_id: impl Into<String>) -> Result<rpc::ControlLease> {
         let client_id = client_id.into();
         if client_id.trim().is_empty() {

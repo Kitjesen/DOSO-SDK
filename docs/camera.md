@@ -19,9 +19,9 @@ DOSO Video Gateway
 
 Brainstem `13145` 继续只负责运动、IMU、关节和电机数据。视频不经过 Brainstem。
 
-2026-11-18 的只读检查显示相机状态为 `streaming`，WHEP 状态列出 `cam`，JPEG 快照返回 `200 image/jpeg` 和 28,729 字节。[当前只读证据](D:/DOSO/artifacts/robot-cloud/real-connect-20261113/camera-current-readonly-20261118.json)
+2026-11-18 的只读检查显示相机状态为 `streaming`，WHEP 状态列出 `cam`，JPEG 快照返回 `200 image/jpeg` 和 28,729 字节。`当前只读证据`
 
-历史 WebRTC 解码验收显示连接成功、画面 `640×480`、首帧约 6.2 秒、解码帧持续增长、丢包为 0。[WHEP 验收证据](D:/DOSO/artifacts/robot-cloud/real-connect-20261113/real-webrtc-acceptance-20261115.json)
+历史 WebRTC 解码验收显示连接成功、画面 `640×480`、首帧约 6.2 秒、解码帧持续增长、丢包为 0。`WHEP 验收证据`
 
 ## SDK 与显示边界
 

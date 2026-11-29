@@ -10,7 +10,7 @@ use std::cell::RefCell;
 use std::ffi::{c_char, CStr};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
@@ -136,7 +136,14 @@ pub struct DosoControllerSnapshot {
 }
 
 pub struct DosoRobot {
-    client: Arc<RobotClient>,
+    client: RwLock<Arc<RobotClient>>,
+    config: RobotConfig,
+}
+
+impl DosoRobot {
+    fn client(&self) -> Arc<RobotClient> {
+        Arc::clone(&self.client.read().unwrap_or_else(|e| e.into_inner()))
+    }
 }
 
 pub struct DosoTeleop {
@@ -323,26 +330,65 @@ pub extern "C" fn doso_last_error(buf: *mut c_char, cap: usize) -> usize {
     LAST_ERROR.with(|slot| write_c_string(&slot.borrow(), buf, cap))
 }
 
+unsafe fn connect_robot_impl(
+    endpoint: *const c_char,
+    api_key: *const c_char,
+    timeout_ms: u32,
+    tls_ca_pem: *const c_char,
+) -> *mut DosoRobot {
+    ffi_ptr(|| {
+        let ep = required_str(endpoint, "endpoint")?;
+        let key = optional_str(api_key)?;
+        let ca_pem = optional_str(tls_ca_pem)?;
+        let mut config = RobotConfig::new(ep);
+        config.api_key = key.map(str::to_owned);
+        config.tls_ca_certificate = ca_pem.map(|pem| pem.as_bytes().to_vec());
+        if timeout_ms > 0 {
+            config.timeout = Duration::from_millis(u64::from(timeout_ms));
+        }
+        let client = runtime()
+            .block_on(RobotClient::with_config(config.clone()))
+            .map_err(map_sdk_err)?;
+        Ok(Box::into_raw(Box::new(DosoRobot {
+            client: RwLock::new(Arc::new(client)),
+            config,
+        })))
+    })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn doso_robot_connect(
     endpoint: *const c_char,
     api_key: *const c_char,
     timeout_ms: u32,
 ) -> *mut DosoRobot {
-    ffi_ptr(|| {
-        let ep = required_str(endpoint, "endpoint")?;
-        let key = optional_str(api_key)?;
-        let mut config = RobotConfig::new(ep);
-        config.api_key = key.map(str::to_owned);
-        if timeout_ms > 0 {
-            config.timeout = Duration::from_millis(u64::from(timeout_ms));
-        }
-        let client = runtime()
-            .block_on(RobotClient::with_config(config))
+    connect_robot_impl(endpoint, api_key, timeout_ms, ptr::null())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn doso_robot_connect_with_tls(
+    endpoint: *const c_char,
+    api_key: *const c_char,
+    timeout_ms: u32,
+    tls_ca_pem: *const c_char,
+) -> *mut DosoRobot {
+    connect_robot_impl(endpoint, api_key, timeout_ms, tls_ca_pem)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn doso_robot_reconnect(robot: *mut DosoRobot) -> i32 {
+    ffi_status(|| {
+        let robot = robot.as_ref().ok_or("robot handle is null")?;
+        let previous_id = robot.client().system().info().robot_id.clone();
+        let fresh = runtime()
+            .block_on(RobotClient::with_config(robot.config.clone()))
             .map_err(map_sdk_err)?;
-        Ok(Box::into_raw(Box::new(DosoRobot {
-            client: Arc::new(client),
-        })))
+        if previous_id.is_some() && previous_id != fresh.system().info().robot_id {
+            return Err("robot identity changed during reconnect".to_owned());
+        }
+        let mut guard = robot.client.write().unwrap_or_else(|e| e.into_inner());
+        *guard = Arc::new(fresh);
+        Ok(())
     })
 }
 
@@ -358,7 +404,7 @@ pub unsafe extern "C" fn doso_robot_ping(robot: *const DosoRobot) -> i32 {
     ffi_status(|| {
         let robot = robot.as_ref().ok_or("robot handle is null")?;
         let ping = runtime()
-            .block_on(robot.client.system().ping())
+            .block_on(robot.client().system().ping())
             .map_err(map_sdk_err)?;
         if ping.status.is_empty() {
             return Err("empty ping status".to_owned());
@@ -378,7 +424,7 @@ pub unsafe extern "C" fn doso_robot_id(
     };
     write_c_string(
         robot
-            .client
+            .client()
             .system()
             .info()
             .robot_id
@@ -400,7 +446,7 @@ pub unsafe extern "C" fn doso_firmware_version(
     };
     write_c_string(
         robot
-            .client
+            .client()
             .system()
             .info()
             .firmware_version
@@ -422,7 +468,7 @@ pub unsafe extern "C" fn doso_robot_version(
     };
     write_c_string(
         robot
-            .client
+            .client()
             .system()
             .info()
             .robot_version
@@ -444,7 +490,7 @@ pub unsafe extern "C" fn doso_low_level_endpoint(
     };
     write_c_string(
         robot
-            .client
+            .client()
             .system()
             .info()
             .low_level_endpoint
@@ -464,7 +510,7 @@ pub unsafe extern "C" fn doso_robot_capabilities(
         let robot = robot.as_ref().ok_or("robot handle is null")?;
         let out = out_caps.as_mut().ok_or("out_caps pointer is null")?;
         let snap = runtime()
-            .block_on(robot.client.system().capabilities())
+            .block_on(robot.client().system().capabilities())
             .map_err(map_sdk_err)?;
         let empty = std::collections::BTreeMap::new();
         let fields = snap.fields.as_ref().map_or(&empty, |s| &s.fields);
@@ -498,7 +544,7 @@ pub unsafe extern "C" fn doso_sport_enable_motors(robot: *const DosoRobot) -> i3
     ffi_status(|| {
         let robot = robot.as_ref().ok_or("robot handle is null")?;
         let receipt = runtime()
-            .block_on(robot.client.sport().enable_motors(None))
+            .block_on(robot.client().sport().enable_motors(None))
             .map_err(map_sdk_err)?;
         map_receipt(receipt)
     })
@@ -509,7 +555,7 @@ pub unsafe extern "C" fn doso_sport_disable_motors(robot: *const DosoRobot) -> i
     ffi_status(|| {
         let robot = robot.as_ref().ok_or("robot handle is null")?;
         let receipt = runtime()
-            .block_on(robot.client.sport().disable_motors(None))
+            .block_on(robot.client().sport().disable_motors(None))
             .map_err(map_sdk_err)?;
         map_receipt(receipt)
     })
@@ -520,7 +566,7 @@ pub unsafe extern "C" fn doso_sport_stand_up(robot: *const DosoRobot) -> i32 {
     ffi_status(|| {
         let robot = robot.as_ref().ok_or("robot handle is null")?;
         let receipt = runtime()
-            .block_on(robot.client.sport().stand_up(None))
+            .block_on(robot.client().sport().stand_up(None))
             .map_err(map_sdk_err)?;
         map_receipt(receipt)
     })
@@ -531,7 +577,7 @@ pub unsafe extern "C" fn doso_sport_stand_down(robot: *const DosoRobot) -> i32 {
     ffi_status(|| {
         let robot = robot.as_ref().ok_or("robot handle is null")?;
         let receipt = runtime()
-            .block_on(robot.client.sport().stand_down(None))
+            .block_on(robot.client().sport().stand_down(None))
             .map_err(map_sdk_err)?;
         map_receipt(receipt)
     })
@@ -542,7 +588,7 @@ pub unsafe extern "C" fn doso_sport_damp(robot: *const DosoRobot) -> i32 {
     ffi_status(|| {
         let robot = robot.as_ref().ok_or("robot handle is null")?;
         let receipt = runtime()
-            .block_on(robot.client.sport().damp(None))
+            .block_on(robot.client().sport().damp(None))
             .map_err(map_sdk_err)?;
         map_receipt(receipt)
     })
@@ -553,7 +599,7 @@ pub unsafe extern "C" fn doso_sport_stop(robot: *const DosoRobot) -> i32 {
     ffi_status(|| {
         let robot = robot.as_ref().ok_or("robot handle is null")?;
         let receipt = runtime()
-            .block_on(robot.client.sport().stop(None))
+            .block_on(robot.client().sport().stop(None))
             .map_err(map_sdk_err)?;
         map_receipt(receipt)
     })
@@ -568,7 +614,7 @@ pub unsafe extern "C" fn doso_sport_switch_profile(
         let robot = robot.as_ref().ok_or("robot handle is null")?;
         let name = required_str(name, "name")?;
         let receipt = runtime()
-            .block_on(robot.client.sport().switch_profile(name, None))
+            .block_on(robot.client().sport().switch_profile(name, None))
             .map_err(map_sdk_err)?;
         map_receipt(receipt)
     })
@@ -583,7 +629,7 @@ pub unsafe extern "C" fn doso_sport_play_gesture(
         let robot = robot.as_ref().ok_or("robot handle is null")?;
         let name = required_str(name, "name")?;
         let receipt = runtime()
-            .block_on(robot.client.sport().play_gesture(name, None))
+            .block_on(robot.client().sport().play_gesture(name, None))
             .map_err(map_sdk_err)?;
         map_receipt(receipt)
     })
@@ -594,7 +640,7 @@ pub unsafe extern "C" fn doso_sport_clear_motor_fault(robot: *const DosoRobot) -
     ffi_status(|| {
         let robot = robot.as_ref().ok_or("robot handle is null")?;
         let receipt = runtime()
-            .block_on(robot.client.sport().clear_motor_fault([], None))
+            .block_on(robot.client().sport().clear_motor_fault([], None))
             .map_err(map_sdk_err)?;
         map_receipt(receipt)
     })
@@ -608,7 +654,7 @@ pub unsafe extern "C" fn doso_sport_clear_joint_fault(
     ffi_status(|| {
         let robot = robot.as_ref().ok_or("robot handle is null")?;
         let receipt = runtime()
-            .block_on(robot.client.sport().clear_motor_fault([joint_id], None))
+            .block_on(robot.client().sport().clear_motor_fault([joint_id], None))
             .map_err(map_sdk_err)?;
         map_receipt(receipt)
     })
@@ -620,7 +666,7 @@ pub unsafe extern "C" fn doso_sport_speed_mode(robot: *const DosoRobot, out_mode
         let robot = robot.as_ref().ok_or("robot handle is null")?;
         let out = out_mode.as_mut().ok_or("out_mode pointer is null")?;
         let mode = runtime()
-            .block_on(robot.client.sport().speed_mode())
+            .block_on(robot.client().sport().speed_mode())
             .map_err(map_sdk_err)?;
         *out = mode as i32;
         Ok(())
@@ -638,7 +684,7 @@ pub unsafe extern "C" fn doso_sport_set_speed_mode(
         let speed_mode = doso_sdk::SpeedMode::try_from(mode)
             .map_err(|_| format!("invalid speed mode {mode}"))?;
         let confirmed = runtime()
-            .block_on(robot.client.sport().set_speed_mode(speed_mode, None))
+            .block_on(robot.client().sport().set_speed_mode(speed_mode, None))
             .map_err(map_sdk_err)?;
         if let Some(out) = out_mode.as_mut() {
             *out = confirmed as i32;
@@ -668,7 +714,7 @@ pub unsafe extern "C" fn doso_sport_body_height_status(
         let robot = robot.as_ref().ok_or("robot handle is null")?;
         let out = out_status.as_mut().ok_or("out_status pointer is null")?;
         let status = runtime()
-            .block_on(robot.client.sport().body_height_status())
+            .block_on(robot.client().sport().body_height_status())
             .map_err(map_sdk_err)?;
         *out = map_body_height_status(status);
         Ok(())
@@ -684,7 +730,7 @@ pub unsafe extern "C" fn doso_sport_set_body_height(
     ffi_status(|| {
         let robot = robot.as_ref().ok_or("robot handle is null")?;
         let status = runtime()
-            .block_on(robot.client.sport().set_body_height(height_m, None))
+            .block_on(robot.client().sport().set_body_height(height_m, None))
             .map_err(map_sdk_err)?;
         if let Some(out) = out_status.as_mut() {
             *out = map_body_height_status(status);
@@ -725,7 +771,7 @@ pub unsafe extern "C" fn doso_sport_recovery_status_json(
     ffi_status(|| {
         let robot = robot.as_ref().ok_or("robot handle is null")?;
         let status = runtime()
-            .block_on(robot.client.sport().recovery_status())
+            .block_on(robot.client().sport().recovery_status())
             .map_err(map_sdk_err)?;
         write_c_string(&recovery_status_to_json(&status), buf, cap);
         Ok(())
@@ -743,7 +789,7 @@ pub unsafe extern "C" fn doso_sport_recovery_enter_json(
         let robot = robot.as_ref().ok_or("robot handle is null")?;
         let operation_id = required_str(operation_id, "operation_id")?;
         let status = runtime()
-            .block_on(robot.client.sport().recovery_enter(operation_id, None))
+            .block_on(robot.client().sport().recovery_enter(operation_id, None))
             .map_err(map_sdk_err)?;
         write_c_string(&recovery_status_to_json(&status), buf, cap);
         Ok(())
@@ -761,7 +807,7 @@ pub unsafe extern "C" fn doso_sport_recovery_enable_json(
         let robot = robot.as_ref().ok_or("robot handle is null")?;
         let session_token = required_str(session_token, "session_token")?;
         let status = runtime()
-            .block_on(robot.client.sport().recovery_enable(session_token, None))
+            .block_on(robot.client().sport().recovery_enable(session_token, None))
             .map_err(map_sdk_err)?;
         write_c_string(&recovery_status_to_json(&status), buf, cap);
         Ok(())
@@ -779,7 +825,12 @@ pub unsafe extern "C" fn doso_sport_recovery_heartbeat_json(
         let robot = robot.as_ref().ok_or("robot handle is null")?;
         let session_token = required_str(session_token, "session_token")?;
         let status = runtime()
-            .block_on(robot.client.sport().recovery_heartbeat(session_token, None))
+            .block_on(
+                robot
+                    .client()
+                    .sport()
+                    .recovery_heartbeat(session_token, None),
+            )
             .map_err(map_sdk_err)?;
         write_c_string(&recovery_status_to_json(&status), buf, cap);
         Ok(())
@@ -801,7 +852,7 @@ pub unsafe extern "C" fn doso_sport_recovery_start_json(
         let reply = runtime()
             .block_on(
                 robot
-                    .client
+                    .client()
                     .sport()
                     .recovery_start(operation_id, session_token, None),
             )
@@ -826,7 +877,7 @@ pub unsafe extern "C" fn doso_sport_recovery_cancel_json(
         let reply = runtime()
             .block_on(
                 robot
-                    .client
+                    .client()
                     .sport()
                     .recovery_cancel(operation_id, session_token, None),
             )
@@ -847,7 +898,7 @@ pub unsafe extern "C" fn doso_sport_recovery_exit_json(
         let robot = robot.as_ref().ok_or("robot handle is null")?;
         let session_token = required_str(session_token, "session_token")?;
         let status = runtime()
-            .block_on(robot.client.sport().recovery_exit(session_token, None))
+            .block_on(robot.client().sport().recovery_exit(session_token, None))
             .map_err(map_sdk_err)?;
         write_c_string(&recovery_status_to_json(&status), buf, cap);
         Ok(())
@@ -863,7 +914,7 @@ pub unsafe extern "C" fn doso_sport_control_status(
         let robot = robot.as_ref().ok_or("robot handle is null")?;
         let out = out_status.as_mut().ok_or("out_status pointer is null")?;
         let status = runtime()
-            .block_on(robot.client.sport().control_status())
+            .block_on(robot.client().sport().control_status())
             .map_err(map_sdk_err)?;
         let body = status.body.unwrap_or_default();
         *out = DosoBodyControlStatus {
@@ -893,7 +944,7 @@ pub unsafe extern "C" fn doso_sport_current_profile(
     ffi_status(|| {
         let robot = robot.as_ref().ok_or("robot handle is null")?;
         let info = runtime()
-            .block_on(robot.client.sport().profile())
+            .block_on(robot.client().sport().profile())
             .map_err(map_sdk_err)?;
         write_c_string(&info.current, buf, cap);
         Ok(())
@@ -909,7 +960,7 @@ pub unsafe extern "C" fn doso_sport_list_profiles(
     ffi_status(|| {
         let robot = robot.as_ref().ok_or("robot handle is null")?;
         let info = runtime()
-            .block_on(robot.client.sport().profile())
+            .block_on(robot.client().sport().profile())
             .map_err(map_sdk_err)?;
         write_c_string(&info.available.join("\n"), buf, cap);
         Ok(())
@@ -925,7 +976,7 @@ pub unsafe extern "C" fn doso_sport_list_gestures(
     ffi_status(|| {
         let robot = robot.as_ref().ok_or("robot handle is null")?;
         let list = runtime()
-            .block_on(robot.client.sport().list_gestures())
+            .block_on(robot.client().sport().list_gestures())
             .map_err(map_sdk_err)?;
         let names: Vec<String> = list.gestures.into_iter().map(|g| g.name).collect();
         write_c_string(&names.join("\n"), buf, cap);
@@ -954,7 +1005,7 @@ pub unsafe extern "C" fn doso_observations_start_telemetry(
             let imu_stream = if imu != 0 {
                 Some(
                     robot
-                        .client
+                        .client()
                         .observations()
                         .watch_imu()
                         .await
@@ -966,7 +1017,7 @@ pub unsafe extern "C" fn doso_observations_start_telemetry(
             let joints_stream = if joints != 0 {
                 Some(
                     robot
-                        .client
+                        .client()
                         .observations()
                         .watch_joints()
                         .await
@@ -1113,7 +1164,7 @@ pub unsafe extern "C" fn doso_observations_motors(
         let robot = robot.as_ref().ok_or("robot handle is null")?;
         let out = out_motors.as_mut().ok_or("out_motors pointer is null")?;
         let resp = runtime()
-            .block_on(robot.client.observations().motors())
+            .block_on(robot.client().observations().motors())
             .map_err(map_sdk_err)?;
         let mut snap = DosoMotorsSnapshot::default();
         let n = resp.motors.len().min(16);
@@ -1145,7 +1196,7 @@ pub unsafe extern "C" fn doso_observations_motor_voltages(
             return Err("out_volts16 pointer is null".to_owned());
         }
         let resp = runtime()
-            .block_on(robot.client.observations().motor_voltages())
+            .block_on(robot.client().observations().motor_voltages())
             .map_err(map_sdk_err)?;
         let dst = std::slice::from_raw_parts_mut(out_volts16, 16);
         dst.fill(0.0);
@@ -1162,7 +1213,7 @@ pub unsafe extern "C" fn doso_observations_motor_voltages(
 pub unsafe extern "C" fn doso_teleop_take_control(robot: *const DosoRobot) -> *mut DosoTeleop {
     ffi_ptr(|| {
         let robot = robot.as_ref().ok_or("robot handle is null")?;
-        let owner = Arc::clone(&robot.client);
+        let owner = robot.client();
         let ptr: *const RobotClient = Arc::as_ptr(&owner);
         // SAFETY: `owner` keeps the `RobotClient` pinned at `ptr`; `session` drops before `_owner`.
         let session: Teleop<'static> = runtime()
@@ -1267,7 +1318,7 @@ pub unsafe extern "C" fn doso_teleop_free(teleop: *mut DosoTeleop) {
 pub unsafe extern "C" fn doso_low_level_enter(robot: *const DosoRobot) -> *mut DosoLowLevel {
     ffi_ptr(|| {
         let robot = robot.as_ref().ok_or("robot handle is null")?;
-        let owner = Arc::clone(&robot.client);
+        let owner = robot.client();
         let ptr: *const RobotClient = Arc::as_ptr(&owner);
         // SAFETY: `owner` keeps the `RobotClient` pinned at `ptr`; `session` drops before `_owner`.
         let session: ExternalControl<'static> = runtime()
@@ -1418,7 +1469,12 @@ pub unsafe extern "C" fn doso_nav_go_to(
     ffi_status(|| {
         let robot = robot.as_ref().ok_or("robot handle is null")?;
         let receipt = runtime()
-            .block_on(robot.client.navigation().go_to(Pose { x, y, z, yaw }, None))
+            .block_on(
+                robot
+                    .client()
+                    .navigation()
+                    .go_to(Pose { x, y, z, yaw }, None),
+            )
             .map_err(map_sdk_err)?;
         map_receipt(receipt.clone())?;
         if let Some(task_id) = receipt.task_id {
@@ -1441,7 +1497,7 @@ pub unsafe extern "C" fn doso_nav_cancel(
         let task_id = required_str(task_id, "task_id")?;
         let reason = optional_str(reason)?.unwrap_or("cancelled");
         let receipt = runtime()
-            .block_on(robot.client.navigation().cancel(task_id, reason, None))
+            .block_on(robot.client().navigation().cancel(task_id, reason, None))
             .map_err(map_sdk_err)?;
         map_receipt(receipt)
     })
@@ -1474,7 +1530,7 @@ pub unsafe extern "C" fn doso_voice_status_json(
     ffi_status(|| {
         let robot = robot.as_ref().ok_or("robot handle is null")?;
         let st = runtime()
-            .block_on(robot.client.voice().status())
+            .block_on(robot.client().voice().status())
             .map_err(map_sdk_err)?;
         let json = format!(
             "{{\"status\":{},\"service\":{},\"active_profile\":{},\"llm_provider\":{},\"llm_model\":{},\"asr_provider\":{},\"tts_provider\":{}}}",
@@ -1500,7 +1556,7 @@ pub unsafe extern "C" fn doso_voice_profiles_json(
     ffi_status(|| {
         let robot = robot.as_ref().ok_or("robot handle is null")?;
         let resp = runtime()
-            .block_on(robot.client.voice().list_profiles())
+            .block_on(robot.client().voice().list_profiles())
             .map_err(map_sdk_err)?;
         let items: Vec<String> = resp
             .profiles
@@ -1545,7 +1601,7 @@ pub unsafe extern "C" fn doso_voice_switch_profile(
         let robot = robot.as_ref().ok_or("robot handle is null")?;
         let profile_id = required_str(profile_id, "profile_id")?;
         let receipt = runtime()
-            .block_on(robot.client.voice().switch_profile(profile_id, None))
+            .block_on(robot.client().voice().switch_profile(profile_id, None))
             .map_err(map_sdk_err)?;
         map_receipt(receipt)
     })
@@ -1571,7 +1627,7 @@ pub unsafe extern "C" fn doso_voice_speak(
             ..VoiceSpeakOptions::default()
         };
         let pb = runtime()
-            .block_on(robot.client.voice().speak(text, opts, None))
+            .block_on(robot.client().voice().speak(text, opts, None))
             .map_err(map_sdk_err)?;
         write_c_string(&pb.playback_id, playback_id_buf, playback_id_cap);
         Ok(())
@@ -1589,7 +1645,7 @@ pub unsafe extern "C" fn doso_voice_playback_status_json(
         let robot = robot.as_ref().ok_or("robot handle is null")?;
         let playback_id = required_str(playback_id, "playback_id")?;
         let pb = runtime()
-            .block_on(robot.client.voice().playback_status(playback_id))
+            .block_on(robot.client().voice().playback_status(playback_id))
             .map_err(map_sdk_err)?;
         let json = format!(
             "{{\"playback_id\":{},\"state\":{},\"priority\":{},\"text_chars\":{},\"message\":{}}}",
@@ -1617,7 +1673,7 @@ pub unsafe extern "C" fn doso_voice_cancel_playback(
         let _ = runtime()
             .block_on(
                 robot
-                    .client
+                    .client()
                     .voice()
                     .cancel_playback(playback_id, reason, None),
             )
@@ -1640,7 +1696,7 @@ pub unsafe extern "C" fn doso_voice_switch_component(
         let provider = required_str(provider, "provider")?;
         let model = optional_str(model)?;
         let receipt = runtime()
-            .block_on(robot.client.voice().switch_component(
+            .block_on(robot.client().voice().switch_component(
                 component,
                 provider,
                 model,
@@ -1661,7 +1717,7 @@ pub unsafe extern "C" fn doso_voice_update_prompt(
         let robot = robot.as_ref().ok_or("robot handle is null")?;
         let system_prompt = required_str(system_prompt, "system_prompt")?;
         let receipt = runtime()
-            .block_on(robot.client.voice().update_prompt(system_prompt, None))
+            .block_on(robot.client().voice().update_prompt(system_prompt, None))
             .map_err(map_sdk_err)?;
         map_receipt(receipt)
     })
@@ -1683,7 +1739,7 @@ pub unsafe extern "C" fn doso_voice_chat_json(
         let reply = runtime()
             .block_on(
                 robot
-                    .client
+                    .client()
                     .voice()
                     .chat(text, thread_id, speak_reply != 0, None),
             )
@@ -2760,6 +2816,19 @@ mod tests {
             let robot = doso_robot_connect(c_ep.as_ptr(), ptr::null(), 3000);
             assert!(!robot.is_null());
             assert_eq!(doso_robot_ping(robot), 0);
+            assert_eq!(doso_robot_reconnect(robot), 0);
+            assert_eq!(doso_robot_ping(robot), 0);
+            // Passing a TLS CA PEM to an http:// endpoint must be rejected cleanly.
+            let fake_ca =
+                CString::new("-----BEGIN CERTIFICATE-----\nFAKE\n-----END CERTIFICATE-----")
+                    .unwrap();
+            assert!(doso_robot_connect_with_tls(
+                c_ep.as_ptr(),
+                ptr::null(),
+                3000,
+                fake_ca.as_ptr()
+            )
+            .is_null());
 
             let mut caps = DosoCapabilities::default();
             assert_eq!(doso_robot_capabilities(robot, &mut caps), 0);

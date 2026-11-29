@@ -1,7 +1,7 @@
 # Brainstem C++ SDK
 
 This directory contains DOSO's independent Brainstem C++ client. For the whole-robot
-Rust SDK, start with the [repository README](../README.md). Run the commands below
+Rust SDK, start with the [repository README](../../README.md). Run the commands below
 from this `brainstem/` directory.
 
 The official thin C++17 client SDK created by **DOSO** for external programs
@@ -334,7 +334,7 @@ guarded by the Server and succeeds only while the body is grounded.
 - The client destructor performs a best-effort stop and may wait up to the
   configured RPC timeout when it still owns a lease.
 
-The SDK version is `0.6.0`; its bundled protocol contract is `brainstem_api`
+The SDK version is `0.6.1`; its bundled protocol contract is `brainstem_api`
 `v0.0.1` (`0.0.1`).
 
 ## Controller profiles & body height (0.6+)

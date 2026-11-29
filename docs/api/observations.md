@@ -2,7 +2,7 @@
 
 通过 `robot.observations()` 取得 `Observations<'_>`。`Result<T>` 为 `doso_sdk::Result<T>`，消息位于 `doso_sdk::rpc`。本领域读取设备和感知服务提供的数据，电机电压查询会发起底层只读 CAN 参数读取，相机订阅会登记观看者以支持按需编码。
 
-入口与消息见 [Observations](../../src/observations/mod.rs)和[观测消息](../../proto/messages/observations.proto)。来源总览见[观测能力](../observations.md)，JPEG 接入细节见[相机说明](../camera.md)，点云消息边界见[消息清单](../message-catalog.md)。
+入口与消息见 [Observations](../../doso-sdk/src/observations/mod.rs)和[观测消息](../../proto/doso/messages/observations.proto)。来源总览见[观测能力](../observations.md)，JPEG 接入细节见[相机说明](../camera.md)，点云消息边界见[消息清单](../message-catalog.md)。
 
 ## 方法索引
 
@@ -116,7 +116,7 @@ pub async fn watch_camera_samples(
 
 调用 `Observations.WatchCameraSamples`，沿用 `watch_camera()` 的发布、新帧等待、授权与资源释放规则，返回 `CameraSample`。`sequence` 为机器人服务 JPEG 发布计数，随服务重启重新计数。其余未知元数据保持缺失。序号适合观察发布进展，源采样时间由 `time` 的可用性单独表达。
 
-仓库示例 [`examples/watch_camera_samples.rs`](../../examples/watch_camera_samples.rs) 可按指定数量读取帧，校验 JPEG 头尾并统计序号/唯一帧数。它只验证 SDK 消费合同；正式部署仍要求机器人 Gateway 提供可用的 JPEG relay，不能把 RTSP 临时桥当成生产端点。
+仓库示例 [`examples/watch_camera_samples.rs`](../../doso-sdk/examples/watch_camera_samples.rs) 可按指定数量读取帧，校验 JPEG 头尾并统计序号/唯一帧数。它只验证 SDK 消费合同；正式部署仍要求机器人 Gateway 提供可用的 JPEG relay，不能把 RTSP 临时桥当成生产端点。
 
 以下示例覆盖相机查询与两种订阅形式，每种订阅读取一帧后显式结束。
 
@@ -231,7 +231,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ### 固定窗口测量实际接收频率
 
-运行只读示例 [`read_observations`](../../examples/read_observations.rs) 可先读取一次电机母线电压，再订阅 IMU 和关节流。频率与长窗口统计使用 [`measure_observations`](../../examples/measure_observations.rs)，参数为 `<Gateway endpoint> [seconds=10] [both|imu|joints]`。显式指定 **Gateway gRPC 地址**，可选测量秒数接受1–3600的整数；第三个参数选择实际订阅的流，默认 `both` 保持原用法兼容，`imu`只订阅IMU，`joints`只订阅关节。指定模式时需同时填写秒数：
+运行只读示例 [`read_observations`](../../doso-sdk/examples/read_observations.rs) 可先读取一次电机母线电压，再订阅 IMU 和关节流。频率与长窗口统计使用 [`measure_observations`](../../doso-sdk/examples/measure_observations.rs)，参数为 `<Gateway endpoint> [seconds=10] [both|imu|joints]`。显式指定 **Gateway gRPC 地址**，可选测量秒数接受1–3600的整数；第三个参数选择实际订阅的流，默认 `both` 保持原用法兼容，`imu`只订阅IMU，`joints`只订阅关节。指定模式时需同时填写秒数：
 
 ```powershell
 cargo run --example measure_observations -- http://127.0.0.1:5052 10
@@ -332,7 +332,7 @@ pub fn decode(&self) -> Result<PointCloud>
 
 定义在 `doso_sdk::rpc::CloudFrame` 上，也可通过公共导出的 `doso_sdk::CloudFrame` 使用。无额外参数，读取本对象的 `pcld` 并执行本地解码。
 
-返回 `PointCloud`。解码器要求 PCLD v2，检查帧长、版本、flags、点数、数据长度、坐标系 UTF-8，以及 scale、origin 和时间的有限性，最多 1,000,000 点。无效格式返回 SDK 协议错误。源码见[点云实现](../../src/observations/cloud.rs)。
+返回 `PointCloud`。解码器要求 PCLD v2，检查帧长、版本、flags、点数、数据长度、坐标系 UTF-8，以及 scale、origin 和时间的有限性，最多 1,000,000 点。无效格式返回 SDK 协议错误。源码见[点云实现](../../doso-sdk/src/observations/cloud.rs)。
 
 ### PointCloud 与 CloudStreamKind
 

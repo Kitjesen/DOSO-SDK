@@ -157,7 +157,7 @@ flowchart TB
     Brainstem --> Safety
 ```
 
-当前 Rust SDK（`BrainstemExternalClient`）、C++ SDK（`brainstem::ExternalControl`）与 Brainstem `v0.0.1` 服务端（`ExternalService` + `ExternalRuntime` + `HardwareExternal` + `RealJoint` 5 项 MIT `SafetyGate`）均已实现并完成本地单测闭环（待随 `v0.0.1` 发布包部署并验收真机）。原生 External frame 是 16 个关节目标，包含 `q`、`dq`、`kp`、`kd`、`tau`、递增 `sequence` 和 Brainstem 签发的 100 ms `input_window`。SDK 不要求客户使用某一种策略语言或推理框架。[External 协议](../brainstem/protocol/brainstem_api/external.proto) · [Rust 实现](../src/brainstem/mod.rs) · [Brainstem HardwareExternal](../../brainstem/thunder/lib/src/external/hardware_external.dart)
+当前 Rust SDK（`BrainstemExternalClient`）、C++ SDK（`brainstem::ExternalControl`）与 Brainstem `v0.0.1` 服务端（`ExternalService` + `ExternalRuntime` + `HardwareExternal` + `RealJoint` 5 项 MIT `SafetyGate`）均已实现并完成本地单测闭环（待随 `v0.0.1` 发布包部署并验收真机）。原生 External frame 是 16 个关节目标，包含 `q`、`dq`、`kp`、`kd`、`tau`、递增 `sequence` 和 Brainstem 签发的 100 ms `input_window`。SDK 不要求客户使用某一种策略语言或推理框架。[External 协议](../proto/brainstem/brainstem_api/external.proto) · [Rust 实现](../doso-sdk/src/brainstem/mod.rs) · `Brainstem HardwareExternal`
 
 External 会话的客户流程如下。
 
@@ -191,4 +191,4 @@ Unitree 的公开 `unitree_rl_gym` 示例采用客户进程加载 TorchScript �
 2. 高度策略的状态读回是否直接加入 `RobotControl`，还是随 `ListenCmsState` 扩展。
 3. 第一版发布是否只支持当前 Thunder 型号和当前已验证模型，其他型号通过能力查询拒绝。
 
-相关清理证据见 [CLEANUP_PLAN.md](../../DOSO/artifacts/robot-cloud/fs-audit-20261120/CLEANUP_PLAN.md)，高度策略分析见 [bodyheight-architecture-20261120.md](../../DOSO/artifacts/robot-cloud/bodyheight-architecture-20261120.md)。
+相关清理证据见 `CLEANUP_PLAN.md`，高度策略分析见 `bodyheight-architecture-20261120.md`。

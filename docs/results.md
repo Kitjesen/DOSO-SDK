@@ -84,7 +84,7 @@ Rust 通过 `Error::code()` 统一访问这套码；`ErrorKind` 继续区分本�
 | 地图保存 `MapState` | `UNKNOWN=0, WAITING_SNAPSHOT=1, QUEUED=2, RUNNING=3, SUCCEEDED=4, FAILED=5, CANCELLED=6` | `SUCCEEDED / FAILED / CANCELLED` |
 | 产品切换 `ProductState` | `UNKNOWN=0, RUNNING=1, SUCCEEDED=2, FAILED=3, INTERRUPTED=4` | `SUCCEEDED / FAILED / INTERRUPTED` |
 
-对应定义：[导航](../proto/messages/navigation.proto)、[地图与产品事务](../proto/messages/maps.proto)。暂停/恢复 RPC 已接现有任务 owner，接纳后仍需观察 `PAUSED` 等任务状态确认执行结果。产品切换成功还需 owner 的 `active=true` 证据。
+对应定义：[导航](../proto/doso/messages/navigation.proto)、[地图与产品事务](../proto/doso/messages/maps.proto)。暂停/恢复 RPC 已接现有任务 owner，接纳后仍需观察 `PAUSED` 等任务状态确认执行结果。产品切换成功还需 owner 的 `active=true` 证据。
 
 `UNKNOWN` 与任务查询的 `found=false` 表示当前没有足够状态证据，不等于任务失败。只有 owner 明确报告不存在，才使用 `NOT_FOUND`。成功查询到 `FAILED` 任务时，查询调用码是 `OK`，执行状态是 `FAILED`；两者各自描述自己的事实。
 
@@ -114,9 +114,9 @@ Rust 通过 `Error::code()` 统一访问这套码；`ErrorKind` 继续区分本�
 
 ## 实现与边界
 
-- [`Error`](../src/error/mod.rs) 提供 `code()`、`reason_code()`、`details()`；后两者直接读取原始 RPC 详情或 `Terminal`，不复制维护终态数据。
-- [`ErrorDetail`](../proto/messages/error.proto) 通过 `doso-error-bin` 传递，包含明确的 `reason_code` 和原始响应，保留请求、任务身份及原生 ACK 等证据。gRPC 标准码仍在标准 status 中；没有自定义详情也能使用原有错误处理。损坏详情会显式追加解码诊断，保留原 RPC 码和未知提交语义。
-- [`Receipt`](../proto/messages/common.proto)、[`Task`](../proto/messages/navigation.proto)、[`MapOperation` 和 `ProductOperation`](../proto/messages/maps.proto) 增加 `reason_code` 字段，原字段号和枚举值保持。`reason` 继续承接原有说明，未明确分类的原因不会被猜成机器码。
+- [`Error`](../doso-sdk/src/error/mod.rs) 提供 `code()`、`reason_code()`、`details()`；后两者直接读取原始 RPC 详情或 `Terminal`，不复制维护终态数据。
+- [`ErrorDetail`](../proto/doso/messages/error.proto) 通过 `doso-error-bin` 传递，包含明确的 `reason_code` 和原始响应，保留请求、任务身份及原生 ACK 等证据。gRPC 标准码仍在标准 status 中；没有自定义详情也能使用原有错误处理。损坏详情会显式追加解码诊断，保留原 RPC 码和未知提交语义。
+- [`Receipt`](../proto/doso/messages/common.proto)、[`Task`](../proto/doso/messages/navigation.proto)、[`MapOperation` 和 `ProductOperation`](../proto/doso/messages/maps.proto) 增加 `reason_code` 字段，原字段号和枚举值保持。`reason` 继续承接原有说明，未明确分类的原因不会被猜成机器码。
 - `task()` 返回合法状态，包括失败、取消和 `UNKNOWN`；`wait()` 对失败终态附带完整 `Terminal`，遇合法 `UNKNOWN` 继续等待。未知枚举整数、回执身份错配仍报告协议错误。
 
 通用 HTTP → gRPC 状态映射继续尊重已有上游分类，不按原因字符串重新判定业务。例如当前 owner 的 `map_save_unsupported` 返回 HTTP 409，因此调用码仍为 `FAILED_PRECONDITION`，稳定原因现已完整传递；上表的 `UNIMPLEMENTED` 是后续由责任方完善的目标分类。整机鉴权、未接入能力和机器人实测状态不因返回合同完善而被视为已完成。

@@ -11,3 +11,6 @@ requires-python = ">=3.8"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["doso_sdk*"]
+
+[tool.setuptools.package-data]
+doso_sdk = ["*.so", "*.dll", "*.dylib"]

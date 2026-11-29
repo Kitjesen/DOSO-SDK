@@ -10,19 +10,19 @@
 
 | API文档 | 开发者可以完成的操作 | RPC定义 | Rust实现 |
 | --- | --- | --- | --- |
-| [BrainstemClient](brainstem.md) | 直接连接 `13145`，读取状态和观测，执行本地运动控制与 External 会话 | [cms.proto](../../brainstem/protocol/brainstem_api/cms.proto) | [brainstem/](../../src/brainstem/mod.rs) |
-| [连接与公共约定](client.md) | 配置地址与凭据、握手/显式重连、访问领域、请求身份与连接资源 | 握手使用[system.proto](../../proto/system.proto) | [client/](../../src/client/mod.rs) |
-| [system](system.md) | 读取身份、能力、健康、故障、就绪、会话和运行模式 | [system.proto](../../proto/system.proto) | [system/](../../src/system/mod.rs) |
-| [motion](motion.md) | 控制权、电机、Profile、外部运控、站坐、速度控制、停止与恢复 | [motion.proto](../../proto/motion.proto) | [motion/](../../src/motion/mod.rs) |
-| [localization](localization.md) | 读取地图位姿、GNSS 地理位置与定位状态，提交重定位 | [localization.proto](../../proto/localization.proto) | [localization/](../../src/localization/mod.rs) |
-| [maps](maps.md) | 建图、保存、加载地图，查询结果、读取 PCD 和栅格 | [maps.proto](../../proto/maps.proto) | [maps/](../../src/maps/mod.rs) |
-| [navigation](navigation.md) | 目标参数、只读规划、任务限速/控制与路线 | [navigation.proto](../../proto/navigation.proto) | [navigation/](../../src/navigation/mod.rs) |
-| [observations](observations.md) | IMU、关节、电机、相机/内参、实时点云及场景 | [observations.proto](../../proto/observations.proto) | [observations/](../../src/observations/mod.rs) |
-| [tasks](tasks.md) | 高层指令、当前Run；巡检路线、任务与报告 | [tasks.proto](../../proto/tasks.proto) | [tasks/](../../src/tasks/mod.rs) |
+| [BrainstemClient](brainstem.md) | 直接连接 `13145`，读取状态和观测，执行本地运动控制与 External 会话 | [cms.proto](../../proto/brainstem/brainstem_api/cms.proto) | [brainstem/](../../doso-sdk/src/brainstem/mod.rs) |
+| [连接与公共约定](client.md) | 配置地址与凭据、握手/显式重连、访问领域、请求身份与连接资源 | 握手使用[system.proto](../../proto/doso/system.proto) | [client/](../../doso-sdk/src/client/mod.rs) |
+| [system](system.md) | 读取身份、能力、健康、故障、就绪、会话和运行模式 | [system.proto](../../proto/doso/system.proto) | [system/](../../doso-sdk/src/system/mod.rs) |
+| [motion](motion.md) | 控制权、电机、Profile、外部运控、站坐、速度控制、停止与恢复 | [motion.proto](../../proto/doso/motion.proto) | [motion/](../../doso-sdk/src/motion/mod.rs) |
+| [localization](localization.md) | 读取地图位姿、GNSS 地理位置与定位状态，提交重定位 | [localization.proto](../../proto/doso/localization.proto) | [localization/](../../doso-sdk/src/localization/mod.rs) |
+| [maps](maps.md) | 建图、保存、加载地图，查询结果、读取 PCD 和栅格 | [maps.proto](../../proto/doso/maps.proto) | [maps/](../../doso-sdk/src/maps/mod.rs) |
+| [navigation](navigation.md) | 目标参数、只读规划、任务限速/控制与路线 | [navigation.proto](../../proto/doso/navigation.proto) | [navigation/](../../doso-sdk/src/navigation/mod.rs) |
+| [observations](observations.md) | IMU、关节、电机、相机/内参、实时点云及场景 | [observations.proto](../../proto/doso/observations.proto) | [observations/](../../doso-sdk/src/observations/mod.rs) |
+| [tasks](tasks.md) | 高层指令、当前Run；巡检路线、任务与报告 | [tasks.proto](../../proto/doso/tasks.proto) | [tasks/](../../doso-sdk/src/tasks/mod.rs) |
 
 构建、Cargo 接入和运行示例见快速入门。Brainstem 直连的控制与观测方法见[直接接入说明](../direct-brainstem.md)。返回码和消息字段使用独立的公共说明，领域页面补充各接口的具体语义。[快速入门](../usage.md) · [返回码与状态](../results.md) · [消息格式](../message-catalog.md)
 
-API文档说明怎么调用，`proto/*.proto`定义网络RPC，`proto/messages/`定义消息字段，`src/`实现Rust调用行为。[build.rs](../../build.rs)从协议生成消息与客户端，[lib.rs](../../src/lib.rs)负责公共导出。生成代码不单独维护。机器人端的职责、进程及跨仓库代码位置见[架构说明](../architecture.md#外部运控的代码对应)。
+API文档说明怎么调用，`proto/*.proto`定义网络RPC，`proto/messages/`定义消息字段，`src/`实现Rust调用行为。[build.rs](../../doso-sdk/build.rs)从协议生成消息与客户端，[lib.rs](../../doso-sdk/src/lib.rs)负责公共导出。生成代码不单独维护。机器人端的职责、进程及跨仓库代码位置见[架构说明](../architecture.md#外部运控的代码对应)。
 
 ## 公共调用约定
 

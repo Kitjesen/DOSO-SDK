@@ -427,21 +427,33 @@ impl<T: Copy, const N: usize> LockFreeRing<T, N> {
         let len = std::mem::size_of::<RingLayout<T, N>>();
         let mapping = sys::open_mapping(name, len, true)?;
         unsafe {
-            // Zero-initialize cleanly before publishing magic/version header.
-            ptr::write_bytes(mapping.ptr.as_ptr(), 0, len);
             let layout = &mut *(mapping.ptr.as_ptr() as *mut RingLayout<T, N>);
-            layout.header.version = DOSO_SHM_VERSION;
-            layout.header.slot_count = N as u32;
-            layout.header.slot_bytes = std::mem::size_of::<SeqlockSlot<T>>() as u32;
-            layout.header.producer_pid = std::process::id();
-            layout.header.flags = 0;
-            layout.header.write_seq.store(0, Ordering::Relaxed);
-            layout
-                .header
-                .producer_heartbeat_us
-                .store(0, Ordering::Relaxed);
-            fence(Ordering::Release);
-            layout.header.magic = DOSO_SHM_MAGIC;
+            fence(Ordering::Acquire);
+            let header_valid = layout.header.magic == DOSO_SHM_MAGIC
+                && layout.header.version == DOSO_SHM_VERSION
+                && layout.header.slot_count == N as u32
+                && layout.header.slot_bytes == std::mem::size_of::<SeqlockSlot<T>>() as u32;
+            if header_valid {
+                // Preserve existing ring slots and monotonically advancing `write_seq`
+                // so concurrent readers never observe torn zeroes or duplicate sequence drops.
+                layout.header.producer_pid = std::process::id();
+                fence(Ordering::Release);
+            } else {
+                // Zero-initialize cleanly before publishing magic/version header.
+                ptr::write_bytes(mapping.ptr.as_ptr(), 0, len);
+                layout.header.version = DOSO_SHM_VERSION;
+                layout.header.slot_count = N as u32;
+                layout.header.slot_bytes = std::mem::size_of::<SeqlockSlot<T>>() as u32;
+                layout.header.producer_pid = std::process::id();
+                layout.header.flags = 0;
+                layout.header.write_seq.store(0, Ordering::Relaxed);
+                layout
+                    .header
+                    .producer_heartbeat_us
+                    .store(0, Ordering::Relaxed);
+                fence(Ordering::Release);
+                layout.header.magic = DOSO_SHM_MAGIC;
+            }
         }
         Ok(Self {
             mapping,
@@ -1052,5 +1064,43 @@ mod tests {
             doso_shm_cmd_close(r);
             doso_shm_cmd_close(w);
         }
+    }
+
+    #[test]
+    fn reopen_writer_preserves_write_seq_without_zeroing_active_ring() {
+        let name = unique_name("cmd_reopen");
+        let mut w1 = ExternalCmdWriter::open(&name).unwrap();
+        let r = ExternalCmdReader::open(&name).unwrap();
+
+        let first = DosoExternalCmdPayload {
+            session_id_hash: fnv1a_64(b"sess-1"),
+            input_window: 1,
+            sequence: 1,
+            monotonic_us: 1000,
+            ..Default::default()
+        };
+        assert_eq!(w1.publish(&first).unwrap(), 1);
+        let (seen_seq, p1) = r.read_latest(0).unwrap();
+        assert_eq!(seen_seq, 1);
+        assert_eq!(p1.sequence, 1);
+
+        // Opening a second writer while `r` is active must NOT zero the ring or reset write_seq.
+        let mut w2 = ExternalCmdWriter::open(&name).unwrap();
+        assert_eq!(r.write_seq(), 1);
+        let second = DosoExternalCmdPayload {
+            session_id_hash: fnv1a_64(b"sess-2"),
+            input_window: 2,
+            sequence: 1,
+            monotonic_us: 2000,
+            ..Default::default()
+        };
+        assert_eq!(w2.publish(&second).unwrap(), 2);
+        let (seen_seq2, p2) = r.read_latest(seen_seq).unwrap();
+        assert_eq!(seen_seq2, 2);
+        assert_eq!(p2.session_id_hash, second.session_id_hash);
+        assert_eq!(p2.input_window, 2);
+        drop(w1);
+        drop(w2);
+        drop(r);
     }
 }

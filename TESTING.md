@@ -6,19 +6,19 @@
 
 Windows 上的 Rust SDK 通过 `http://192.168.66.64:13145` 直连 Brainstem。机器狗的 `wlan0` 已接入 5320 MHz（信道 64），5 GHz 自动连接优先级为 50，原 2.4 GHz 配置优先级为 0。
 
-**15 分钟纯观测流对照通过。** 同一诊断版 SDK 在 2.4 GHz 上测得最长接收空窗 4.794 秒，切到 5 GHz 后降到 0.203 秒。5 GHz 窗口的 IMU 平均频率为 100.000 Hz，16 个关节轴各为 99.928–99.961 Hz，各路均无超过 2 秒的空窗。[切换记录与对照结果](D:/DOSO/artifacts/robot-cloud/wifi-5ghz-20261119T234955/RESULT.md)
+**15 分钟纯观测流对照通过。** 同一诊断版 SDK 在 2.4 GHz 上测得最长接收空窗 4.794 秒，切到 5 GHz 后降到 0.203 秒。5 GHz 窗口的 IMU 平均频率为 100.000 Hz，16 个关节轴各为 99.928–99.961 Hz，各路均无超过 2 秒的空窗。`切换记录与对照结果`
 
-**15 分钟并发基线通过。** 01:01:57–01:16:57 CST，`rust` 提交 `54e9ae5` 的 release 示例 `measure_brainstem` 执行 `900 10`，跑满 900.000 秒，退出码 0。IMU 为 100.000 Hz，16 个关节轴各为 99.926–99.960 Hz。最长接收空窗分别为 269.473 ms 和 271.880 ms。全部 16 轴均超过 200 ms 抖动观察线，各路均未触及 2 秒判定线。约第 615 秒出现最长空窗时，IMU 的机端消息时间也相隔 271.700 ms。[逐轴与查询原始结果](D:/DOSO/artifacts/robot-cloud/5ghz-concurrent-20261120/sdk.log) · [命令与构建哈希](D:/DOSO/artifacts/robot-cloud/5ghz-concurrent-20261120/sdk-launch.json) · [退出记录](D:/DOSO/artifacts/robot-cloud/5ghz-concurrent-20261120/sdk-exit.json)
+**15 分钟并发基线通过。** 01:01:57–01:16:57 CST，`rust` 提交 `54e9ae5` 的 release 示例 `measure_brainstem` 执行 `900 10`，跑满 900.000 秒，退出码 0。IMU 为 100.000 Hz，16 个关节轴各为 99.926–99.960 Hz。最长接收空窗分别为 269.473 ms 和 271.880 ms。全部 16 轴均超过 200 ms 抖动观察线，各路均未触及 2 秒判定线。约第 615 秒出现最长空窗时，IMU 的机端消息时间也相隔 271.700 ms。`逐轴与查询原始结果` · `命令与构建哈希` · `退出记录`
 
-每 10 秒读取控制状态、Profile、电压和电机状态，共 90 轮、360 次调用，全部成功。每轮 16/16 电机在线，共读到 1,440 个有限非零的电机母线电压值（53.09–54.78 V）。机端频率采样均为 5320 MHz，Brainstem 在窗口前后进程相同。1 小时扩展窗口待验。[机端运行版本](D:/DOSO/artifacts/robot-cloud/5ghz-concurrent-20261120/runtime.log) · [机端频段与进程](D:/DOSO/artifacts/robot-cloud/5ghz-concurrent-20261120/wifi.log)
+每 10 秒读取控制状态、Profile、电压和电机状态，共 90 轮、360 次调用，全部成功。每轮 16/16 电机在线，共读到 1,440 个有限非零的电机母线电压值（53.09–54.78 V）。机端频率采样均为 5320 MHz，Brainstem 在窗口前后进程相同。1 小时扩展窗口待验。`机端运行版本` · `机端频段与进程`
 
-**连接与系统状态通过。** 01:17:03–01:17:05 CST，`read_brainstem` 独立读回 Grounded、电机输出关闭、控制方 None、无租约、无严重电机故障及当前 Profile，16 个电机 ID 0–15 均在线。本轮使用明文局域网端点，正式 mTLS 与设备三项身份另行验收。[系统状态快照](D:/DOSO/artifacts/robot-cloud/5ghz-concurrent-20261120/01-system-connect.json)
+**连接与系统状态通过。** 01:17:03–01:17:05 CST，`read_brainstem` 独立读回 Grounded、电机输出关闭、控制方 None、无租约、无严重电机故障及当前 Profile，16 个电机 ID 0–15 均在线。本轮使用明文局域网端点，正式 mTLS 与设备三项身份另行验收。`系统状态快照`
 
 ### 开发者接入与离线回归
 
-独立 Windows 应用通过本地浅克隆取得 `v0.2.0`，用 Cargo path 依赖、Rust 1.94 和 `protoc` 34 离线编译成功。示例使用公开的状态、电压、电机、观测流接口和 mTLS 配置，构建与 `--help` 退出码均为 0。当前工作树的 12 个文档示例均通过编译。[独立消费者验证](D:/DOSO/artifacts/robot-cloud/sdk-offline-20261120/external-v0.2.0/README.md) · [文档测试](D:/DOSO/artifacts/robot-cloud/sdk-offline-20261120/quickstart-doctest.log)
+独立 Windows 应用通过本地浅克隆取得 `v0.2.0`，用 Cargo path 依赖、Rust 1.94 和 `protoc` 34 离线编译成功。示例使用公开的状态、电压、电机、观测流接口和 mTLS 配置，构建与 `--help` 退出码均为 0。当前工作树的 12 个文档示例均通过编译。`独立消费者验证` · `文档测试`
 
-同一 SDK 源码的离线回归通过 13 个库测试、104 个 gRPC 合同测试和 6 个观测验收工具测试。Brainstem mTLS 的正反用例使用本机测试证书和测试服务。[命令与覆盖](D:/DOSO/artifacts/robot-cloud/sdk-offline-20261120/RESULT.md)
+同一 SDK 源码的离线回归通过 13 个库测试、104 个 gRPC 合同测试和 6 个观测验收工具测试。Brainstem mTLS 的正反用例使用本机测试证书和测试服务。`命令与覆盖`
 
 ## 2026-11-19 · 0.2.0
 
@@ -29,9 +29,9 @@ Windows 上的 Rust SDK 通过 `http://192.168.66.64:13145` 直连 Brainstem。�
 
 使用标签 `v0.2.0`（`3265d81`）的 release 二进制，从开发机经 Wi-Fi 连接机端 `lan-dev` 服务。机端程序 SHA-256 前缀 `10bc04017cad`。本次覆盖明文局域网链路，真机 mTLS 另行验收。
 
-20:34–20:49 的 900 秒并发窗口为 **FAIL**。IMU 平均 99.999 Hz，最长接收空窗 8.747 秒；16 个关节轴各 99.926–99.946 Hz，最差轴空窗 4.696 秒。最长空窗相邻消息的机端时间分别只相差 14.52 ms 和约 10 ms。90 轮、360 次查询全部成功，每轮 16/16 电机在线，共 1,440 个非零电压值（44.95–47.15 V）。[并发原始日志](D:/DOSO/artifacts/robot-cloud/sdk-soak-20261119T201433/measure-900-10.log)
+20:34–20:49 的 900 秒并发窗口为 **FAIL**。IMU 平均 99.999 Hz，最长接收空窗 8.747 秒；16 个关节轴各 99.926–99.946 Hz，最差轴空窗 4.696 秒。最长空窗相邻消息的机端时间分别只相差 14.52 ms 和约 10 ms。90 轮、360 次查询全部成功，每轮 16/16 电机在线，共 1,440 个非零电压值（44.95–47.15 V）。`并发原始日志`
 
-20:50–21:05 的 900 秒纯流对照同为 **FAIL**。IMU 平均 98.373 Hz，各关节轴仅 96.159–96.178 Hz。两路最长接收空窗均为 31.456 秒，相邻机端消息时间只差约 10 ms。开发机关闭周期查询后仍能复现。该流的机端 TCP 发送队列采样峰值为 1,594,320 字节，观察到重传增长，单次空窗的具体归因待验证。结束时同一 Brainstem PID 仍在运行，16/16 电机在线，电机输出关闭，无控制租约。[纯流原始日志](D:/DOSO/artifacts/robot-cloud/sdk-soak-20261119T201433/measure-900-0.log) · [完整验收报告](D:/DOSO/artifacts/robot-cloud/sdk-soak-20261119T201433/RESULT.md)
+20:50–21:05 的 900 秒纯流对照同为 **FAIL**。IMU 平均 98.373 Hz，各关节轴仅 96.159–96.178 Hz。两路最长接收空窗均为 31.456 秒，相邻机端消息时间只差约 10 ms。开发机关闭周期查询后仍能复现。该流的机端 TCP 发送队列采样峰值为 1,594,320 字节，观察到重传增长，单次空窗的具体归因待验证。结束时同一 Brainstem PID 仍在运行，16/16 电机在线，电机输出关闭，无控制租约。`纯流原始日志` · `完整验收报告`
 
 ## 2026-11-18 跨项目能力同步
 
@@ -41,9 +41,9 @@ Windows 上的 Rust SDK 通过 `http://192.168.66.64:13145` 直连 Brainstem。�
 
 ### 2026-11-18 视频链路复核
 
-当前开机机器 `192.168.66.64` 的只读视频检查通过。`5050/api/v1/camera/status` 返回 `200`、`available=true`、`status=streaming`、`backend=orbbec_native`，彩色和深度帧计数持续存在。`5050/api/v1/webrtc/status` 返回 `200`、`available=true`、`backend=go2rtc`、流名 `cam`。`5050/api/v1/camera/snapshot` 返回 `200 image/jpeg`，本次快照为 28,729 字节。结构化证据见 [camera-current-readonly-20261118.json](D:/DOSO/artifacts/robot-cloud/real-connect-20261113/camera-current-readonly-20261118.json)。
+当前开机机器 `192.168.66.64` 的只读视频检查通过。`5050/api/v1/camera/status` 返回 `200`、`available=true`、`status=streaming`、`backend=orbbec_native`，彩色和深度帧计数持续存在。`5050/api/v1/webrtc/status` 返回 `200`、`available=true`、`backend=go2rtc`、流名 `cam`。`5050/api/v1/camera/snapshot` 返回 `200 image/jpeg`，本次快照为 28,729 字节。结构化证据见 `camera-current-readonly-20261118.json`。
 
-历史 WebRTC/WHEP 真机验收已记录为连接成功，画面 `640×480`、首帧约 6.2 秒、解码帧持续增长、丢包为 0，见 [real-webrtc-acceptance-20261115.json](D:/DOSO/artifacts/robot-cloud/real-connect-20261113/real-webrtc-acceptance-20261115.json)。本次复核读取状态和 JPEG 快照，没有重新启动 WebRTC 解码器。视频产品名使用 `DOSO Video Gateway`，内部组件继续保留 `go2rtc` 名称。
+历史 WebRTC/WHEP 真机验收已记录为连接成功，画面 `640×480`、首帧约 6.2 秒、解码帧持续增长、丢包为 0，见 `real-webrtc-acceptance-20261115.json`。本次复核读取状态和 JPEG 快照，没有重新启动 WebRTC 解码器。视频产品名使用 `DOSO Video Gateway`，内部组件继续保留 `go2rtc` 名称。
 
 本轮检查确认 robot-cloud 当前新增的是 Claim、Hold、Release 的会话闭环，真实速度载荷、ARM64 安装、线上 Gateway 和真机持权仍待验收。LingTu 最近导航/follow 工作没有新增 DOSO SDK protobuf 或公开方法，因此没有复制新的协议文件。
 
@@ -79,7 +79,7 @@ SSH 只读快照确认 `192.168.66.64:13145` 由运行中的 Brainstem 提供，
 | `RobotRecovery.GetStatus`、`RobotExternalControl.GetStatus` | 均返回 UNIMPLEMENTED / Path not found |
 | `GetSpeedMode`、`ListGestures` | 均返回 UNIMPLEMENTED |
 
-输入为真实机器人数据。该检查覆盖 Brainstem 直接读取的短窗口，15 分钟长稳、运动动作、摔倒恢复和 External 输出仍待验收。七域 `5052` 不属于当前直接入口。V1 电源信息使用 Brainstem `voltage()` 读取电机母线电压。足接触已按用户要求移出 V1 待办。[原始 RPC 记录](D:/DOSO/artifacts/robot-cloud/grpc-capabilities-20261117/readonly-rpc.json)
+输入为真实机器人数据。该检查覆盖 Brainstem 直接读取的短窗口，15 分钟长稳、运动动作、摔倒恢复和 External 输出仍待验收。七域 `5052` 不属于当前直接入口。V1 电源信息使用 Brainstem `voltage()` 读取电机母线电压。足接触已按用户要求移出 V1 待办。`原始 RPC 记录`
 
 ## 2026-11-17 GPS 接口与示例复核
 
@@ -90,7 +90,7 @@ SSH 只读快照确认 `192.168.66.64:13145` 由运行中的 Brainstem 提供，
 - `read_observations` 示例现在先调用 `observations().motor_voltages()` 输出电机母线电压，再订阅 IMU 和关节流；`cargo check --locked --offline --example read_observations` 通过。
 - 复用 2026-11-11 的生产 Python Gateway → Rust 示例回环脚本，临时模拟快照依次返回 Ready、Ready、NoFix、Stale、Ready，约 4.11 秒完成 5 份样本。原始时间的 125000000ns、未知精度和恢复后的坐标保留，关闭测试服务后客户端退出，测试端口释放。新增单次查询通过同一生产 handler 返回 Ready，输出与持续流分别保留。
 
-本轮输入为临时模拟 GNSS 文件。该结果覆盖本机生产 handler 和真实 Rust 示例，真机接收器、机器狗部署及 GPS 云端入库需各自验收。[回环证据](D:/DOSO/artifacts/robot-cloud/location-20261117/sdk-example/cross-language.json)
+本轮输入为临时模拟 GNSS 文件。该结果覆盖本机生产 handler 和真实 Rust 示例，真机接收器、机器狗部署及 GPS 云端入库需各自验收。`回环证据`
 
 ## 验证层级
 
@@ -132,13 +132,13 @@ Linux/Windows 的当前提交 CI 结果由 [GitHub Actions](https://github.com/K
 
 | 板块 | 已有本地检查入口 | 尚未验收 |
 | --- | --- | --- |
-| client/system | [grpc.rs](tests/grpc.rs)、[client](tests/grpc/client.rs)、[product](tests/grpc/product.rs)、[TLS](tests/grpc/tls.rs)、[control](tests/grpc/control.rs) | 正式机端三项身份、证书/ACL、重启后握手与原事务补查 |
-| motion | [posture](tests/grpc/posture.rs)、[motors](tests/grpc/motors.rs)、[profile](tests/grpc/profile.rs)、[teleop](tests/grpc/teleop_publish.rs)、[取消](tests/grpc/teleop_cancel.rs)、[external](tests/grpc/external.rs)、[kinematics](tests/grpc/kinematics.rs) | 站坐、中途停止、电机门、50Hz真机遥操作、抢占/断线物理停止、External硬件接管 |
-| localization | [location](tests/grpc/location.rs)、[task/state](tests/grpc/task_watch.rs)、[grpc.rs](tests/grpc.rs) | 真机 GNSS、源时间、真实地图定位与重定位 |
-| maps | [grpc.rs](tests/grpc.rs) 的地图/PCD/栅格/事务测试；Gateway 的 `test_grpc_map_content.py`、`test_grpc_map_grid.py` | mapd 实际落盘、加载与 Product 切换后补查、实机栅格/PCD |
-| navigation | [navigation](tests/grpc/navigation.rs)、[grpc.rs](tests/grpc.rs) 的任务/路线测试；Gateway 的 `test_grpc_navigation_options.py` | native 实际成路、真实到点、限速效果、暂停/取消停稳 |
-| observations | [observation_metadata](tests/grpc/observation_metadata.rs)、[formats](tests/message_formats.rs)、[grpc.rs](tests/grpc.rs) 的源事件/相机/点云；`examples/read_camera.rs`、`examples/watch_camera_samples.rs` | 1 小时并发长稳、加速度来源、当前部署关节索引、正式 5052 相机/内参、点云、手机渲染 |
-| tasks | [inspection](tests/grpc/inspection.rs)、[task_watch](tests/grpc/task_watch.rs)；Gateway 的 `test_grpc_inspection.py` 与原 HTTP 巡检回归 | 真机巡检轨迹/证据/报告和暂停恢复；统一跟随/Agent 历史尚无完整接口 |
+| client/system | [grpc.rs](doso-sdk/tests/grpc.rs)、[client](doso-sdk/tests/grpc/client.rs)、[product](doso-sdk/tests/grpc/product.rs)、[TLS](doso-sdk/tests/grpc/tls.rs)、[control](doso-sdk/tests/grpc/control.rs) | 正式机端三项身份、证书/ACL、重启后握手与原事务补查 |
+| motion | [posture](doso-sdk/tests/grpc/posture.rs)、[motors](doso-sdk/tests/grpc/motors.rs)、[profile](doso-sdk/tests/grpc/profile.rs)、[teleop](doso-sdk/tests/grpc/teleop_publish.rs)、[取消](doso-sdk/tests/grpc/teleop_cancel.rs)、[external](doso-sdk/tests/grpc/external.rs)、[kinematics](doso-sdk/tests/grpc/kinematics.rs) | 站坐、中途停止、电机门、50Hz真机遥操作、抢占/断线物理停止、External硬件接管 |
+| localization | [location](doso-sdk/tests/grpc/location.rs)、[task/state](doso-sdk/tests/grpc/task_watch.rs)、[grpc.rs](doso-sdk/tests/grpc.rs) | 真机 GNSS、源时间、真实地图定位与重定位 |
+| maps | [grpc.rs](doso-sdk/tests/grpc.rs) 的地图/PCD/栅格/事务测试；Gateway 的 `test_grpc_map_content.py`、`test_grpc_map_grid.py` | mapd 实际落盘、加载与 Product 切换后补查、实机栅格/PCD |
+| navigation | [navigation](doso-sdk/tests/grpc/navigation.rs)、[grpc.rs](doso-sdk/tests/grpc.rs) 的任务/路线测试；Gateway 的 `test_grpc_navigation_options.py` | native 实际成路、真实到点、限速效果、暂停/取消停稳 |
+| observations | [observation_metadata](doso-sdk/tests/grpc/observation_metadata.rs)、[formats](doso-sdk/tests/message_formats.rs)、[grpc.rs](doso-sdk/tests/grpc.rs) 的源事件/相机/点云；`examples/read_camera.rs`、`examples/watch_camera_samples.rs` | 1 小时并发长稳、加速度来源、当前部署关节索引、正式 5052 相机/内参、点云、手机渲染 |
+| tasks | [inspection](doso-sdk/tests/grpc/inspection.rs)、[task_watch](doso-sdk/tests/grpc/task_watch.rs)；Gateway 的 `test_grpc_inspection.py` 与原 HTTP 巡检回归 | 真机巡检轨迹/证据/报告和暂停恢复；统一跟随/Agent 历史尚无完整接口 |
 
 Gateway 测试文件位于相邻 `lingtu` 仓库，Rust 文件位于本仓库。原生服务未实际启动时，不能把测试替身的 ACK、路线或终态写为 native/真机验收。
 
@@ -208,36 +208,36 @@ cargo run --example measure_observations -- http://<正式Gateway>:5052 900 both
 - 历史约 200.319 秒停流的根因仍未证明；约 316 秒 GOAWAY(11) 已定位为 grpc-dart 5.2 keepalive 路径；另有服务冲突引发 shutdown 超时，以及 USB CAN 断开/重枚举 DOWN 的独立事件。它们不能合并成一个 SDK 原因。
 - keepalive、loopback 13146、read-stream close 候选已完成各自离线验证和 ARM64 构建，但没有在本轮激活；不能用候选测试替代运行服务的验收。
 - 2026-11-15 真机只读电机读取通过：`GetMotorStatus` 返回 16/16 在线，离线列表、非零状态码和错误列表均为空，报告温度 26–28°C。该接口没有样本时间和有效位，不能由一次读取推导长期健康。
-- 同日 900 秒 IMU/关节并发窗口实际运行约 314 秒后收到 `GOAWAY error 11`。原始直连 IMU 99.923Hz，16 个关节约 98.87–98.90Hz；Rust SDK 观测桥在同一连接结束前统计到约 46Hz，窗口未完成。该结果保留为当前真机稳定性失败，不能写成 15 分钟通过。测试工具启动等待已从 5 秒扩大为 30 秒，避免把观测桥启动慢误判为采样失败。[并发记录](D:/DOSO/artifacts/robot-cloud/sdk-field-20261112/current-concurrent-20261114T163345Z.json) · [SDK日志](D:/DOSO/artifacts/robot-cloud/sdk-field-20261112/current-sdk-20261114T163345Z.log) · [原始流](D:/DOSO/artifacts/robot-cloud/sdk-field-20261112/raw-bdp-on-900s-20261114T163409Z.json)
-- 同日冷启动相机只读检查显示 LingTu Orbbec 原生相机为 `streaming`，约 `29.7 FPS`，但 `/api/v1/camera/snapshot` 曾返回 `503` 或超时，5052 正式 Gateway 未监听。[冷启动检查](D:/DOSO/artifacts/robot-cloud/real-connect-20261113/camera-preflight-20261115.json)
+- 同日 900 秒 IMU/关节并发窗口实际运行约 314 秒后收到 `GOAWAY error 11`。原始直连 IMU 99.923Hz，16 个关节约 98.87–98.90Hz；Rust SDK 观测桥在同一连接结束前统计到约 46Hz，窗口未完成。该结果保留为当前真机稳定性失败，不能写成 15 分钟通过。测试工具启动等待已从 5 秒扩大为 30 秒，避免把观测桥启动慢误判为采样失败。`并发记录` · `SDK日志` · `原始流`
+- 同日冷启动相机只读检查显示 LingTu Orbbec 原生相机为 `streaming`，约 `29.7 FPS`，但 `/api/v1/camera/snapshot` 曾返回 `503` 或超时，5052 正式 Gateway 未监听。`冷启动检查`
 
 完整原始现场文件位于开发机 `D:/DOSO/artifacts/robot-cloud/sdk-field-20261112/`，不随 SDK Git 包分发；[历史推进记录](docs/grpc-v1-progress.md)继续保留早期结果。
 
 ## 2026-11-15 视频现场窗口
 
-机器狗 `192.168.66.64` 的 Orbbec 源、RTSP `8554/cam` 和 go2rtc JPEG relay 均可产出真实图像。用临时只读 gRPC 桥读取真实 relay 后，Rust `read_camera` 成功保存 17,837 bytes，头尾为 `FFD8`/`FFD9`；`watch_camera_samples` 收到 10 帧，序号连续 `1..10`、唯一帧 `10/10`。原始证据为 [`sdk-camera-acceptance-20261115-go2rtc.json`](D:/DOSO/artifacts/robot-cloud/real-connect-20261113/sdk-camera-acceptance-20261115-go2rtc.json)。此前冷启动请求曾 5 秒零字节超时；真实 WHEP 预热后连续请求恢复为 HTTP 200、约 0.12–0.99 秒，因此 relay 仍需补明确的冷启动/就绪处理。
+机器狗 `192.168.66.64` 的 Orbbec 源、RTSP `8554/cam` 和 go2rtc JPEG relay 均可产出真实图像。用临时只读 gRPC 桥读取真实 relay 后，Rust `read_camera` 成功保存 17,837 bytes，头尾为 `FFD8`/`FFD9`；`watch_camera_samples` 收到 10 帧，序号连续 `1..10`、唯一帧 `10/10`。原始证据为 `sdk-camera-acceptance-20261115-go2rtc.json`。此前冷启动请求曾 5 秒零字节超时；真实 WHEP 预热后连续请求恢复为 HTTP 200、约 0.12–0.99 秒，因此 relay 仍需补明确的冷启动/就绪处理。
 
 临时桥已停止并清理，机器狗没有留下 `50052`；正式 `5052` 未监听。因此这证明 SDK JPEG 消息和连续流能消费真实 relay，不证明正式 Gateway 部署，也不掩盖 relay 冷启动时序问题或 App/公网视频尚未交付。
 
-App 侧 `cloud-video`、`native-video-acceptance`、`whep-receiver`、视频 surface/viewer 回归共 60 项通过（[`app-video-contract-regression-20261115T0431Z.json`](D:/DOSO/artifacts/robot-cloud/real-connect-20261113/app-video-contract-regression-20261115T0431Z.json)）；这些是代码/合同验收。局域网 WebRTC/WHEP 浏览器接收器已有真实通过证据（见 robot-cloud `real-webrtc-acceptance-20261115.json`），手机 App 真机显示仍未验收。对公网候选 `media-test.dosorobotics.com` 的只读 status/WHEP 请求均为 404，证据为 `D:/DOSO/artifacts/robot-cloud/real-connect-20261113/public-whep-probe-20261115.json`，因此公网 WHEP 尚未部署。后续只读检查观察到机器人的 go2rtc/相机/视频服务有较新的启动时间；本段记录的历史窗口没有发起重启，服务生命周期不作为 SDK 通过依据。
+App 侧 `cloud-video`、`native-video-acceptance`、`whep-receiver`、视频 surface/viewer 回归共 60 项通过（`app-video-contract-regression-20261115T0431Z.json`）；这些是代码/合同验收。局域网 WebRTC/WHEP 浏览器接收器已有真实通过证据（见 robot-cloud `real-webrtc-acceptance-20261115.json`），手机 App 真机显示仍未验收。对公网候选 `media-test.dosorobotics.com` 的只读 status/WHEP 请求均为 404，证据为 `D:/DOSO/artifacts/robot-cloud/real-connect-20261113/public-whep-probe-20261115.json`，因此公网 WHEP 尚未部署。后续只读检查观察到机器人的 go2rtc/相机/视频服务有较新的启动时间；本段记录的历史窗口没有发起重启，服务生命周期不作为 SDK 通过依据。
 
 ## 2026-11-15 当前只读复核
 
-随后在同一台机器狗上重新做了无副作用复核：5050 相机状态为 `200/streaming`，Orbbec 约 `29.6 FPS`；在 LAN WHEP 观看者预热后，连续 5 次 `/api/v1/camera/snapshot` 均为有效 JPEG（25,277–25,600 bytes，5 个 SHA-256 均不同）。原始窗口见 [`camera-warm-readonly-20261115T013709Z.json`](D:/DOSO/artifacts/robot-cloud/real-connect-20261113/camera-warm-readonly-20261115T013709Z.json)。这把“预热后 relay 可读”从历史记录变成了当前窗口证据，但不改变正式 SDK 门：现场 `brainstem.service` 当前为 inactive，13146/5052 未监听，5050 仍是独立 video probe；正式 5052、App 真机显示和公网 WHEP 仍未通过。
+随后在同一台机器狗上重新做了无副作用复核：5050 相机状态为 `200/streaming`，Orbbec 约 `29.6 FPS`；在 LAN WHEP 观看者预热后，连续 5 次 `/api/v1/camera/snapshot` 均为有效 JPEG（25,277–25,600 bytes，5 个 SHA-256 均不同）。原始窗口见 `camera-warm-readonly-20261115T013709Z.json`。这把“预热后 relay 可读”从历史记录变成了当前窗口证据，但不改变正式 SDK 门：现场 `brainstem.service` 当前为 inactive，13146/5052 未监听，5050 仍是独立 video probe；正式 5052、App 真机显示和公网 WHEP 仍未通过。
 
 ## 2026-11-15 视频 producer 修复后复核
 
-新鲜现场复核发现 go2rtc 的 `cam` producer 配置曾为空，恢复后旧配置又引用机端不存在的 `/usr/local/bin/lingtu_camera_webrtc`。已在机器狗保留配置备份，并只将 producer 切换到已安装、带父进程信号回收的 `/opt/lingtu/current/bin/lingtu_camera_go2rtc_mpegts.py`，重启 `go2rtc.service`；没有改 Brainstem、CAN、电机、运动命令或云连接。修复后 LAN WHEP 返回 201，Edge 真实解码为 640×480、首帧约 6.2 秒，10 个连续采样点增长且 0 丢包；查看器退出后编码子进程为空。证据见 [`video-producer-pdeath-20261115.json`](D:/DOSO/artifacts/robot-cloud/real-connect-20261113/video-producer-pdeath-20261115.json) 和 [`camera-warm-current-20261115T0429Z.json`](D:/DOSO/artifacts/robot-cloud/real-connect-20261113/camera-warm-current-20261115T0429Z.json)。
+新鲜现场复核发现 go2rtc 的 `cam` producer 配置曾为空，恢复后旧配置又引用机端不存在的 `/usr/local/bin/lingtu_camera_webrtc`。已在机器狗保留配置备份，并只将 producer 切换到已安装、带父进程信号回收的 `/opt/lingtu/current/bin/lingtu_camera_go2rtc_mpegts.py`，重启 `go2rtc.service`；没有改 Brainstem、CAN、电机、运动命令或云连接。修复后 LAN WHEP 返回 201，Edge 真实解码为 640×480、首帧约 6.2 秒，10 个连续采样点增长且 0 丢包；查看器退出后编码子进程为空。证据见 `video-producer-pdeath-20261115.json` 和 `camera-warm-current-20261115T0429Z.json`。
 
 该复核提升的是“真机局域网媒体源/查看器”结果；Rust SDK 仍只能通过此前的临时只读 gRPC bridge 记为 `PASS_PARTIAL`，正式 SDK Gateway `5052` 尚未监听，因此没有把这次视频服务修复写成正式 SDK 单帧/连续流通过。
 
-现场随后只读确认 `lt-host.service` inactive、`5052` 未监听，且缺少 `lt-host` 与 ProductControl session/env 输入；见 [`formal-gateway-live-check-20261115.json`](D:/DOSO/artifacts/robot-cloud/real-connect-20261113/formal-gateway-live-check-20261115.json)。因此正式 SDK 单帧/连续流的下一步不是新增 Rust API，而是完成匹配版本的 native release、TLS/API key 和 session，再用现有 `read_camera`/`watch_camera_samples` 示例重跑。
+现场随后只读确认 `lt-host.service` inactive、`5052` 未监听，且缺少 `lt-host` 与 ProductControl session/env 输入；见 `formal-gateway-live-check-20261115.json`。因此正式 SDK 单帧/连续流的下一步不是新增 Rust API，而是完成匹配版本的 native release、TLS/API key 和 session，再用现有 `read_camera`/`watch_camera_samples` 示例重跑。
 
-媒体清理边界也已记录：最终 `.py` producer 窗口证明 `consumers=[]` 与编码进程退出同时成立；早期 `.sh` 遗留和 DELETE 会修改配置状态的事实见[历史清理记录](D:/DOSO/artifacts/robot-cloud/real-connect-20261113/video-producer-cleanup-20261115.json)。正式 Gateway/媒体部署需保留 `.py` wrapper 和 producer 回收验收。
+媒体清理边界也已记录：最终 `.py` producer 窗口证明 `consumers=[]` 与编码进程退出同时成立；早期 `.sh` 遗留和 DELETE 会修改配置状态的事实见`历史清理记录`。正式 Gateway/媒体部署需保留 `.py` wrapper 和 producer 回收验收。
 
-同一时刻的 Brainstem 只读故障快照显示 `thunder-dualpose-can.service=failed`，四路 CAN 均为 `DOWN`，实际 USB 父路径与 unit 声明不一致（`can0` 实际 `1-2.1`，声明 `1-1.2`）。`can-check.py --check` 因此拒绝配置并退出；没有执行 `ip link`、重启或映射修正。[故障快照](D:/DOSO/artifacts/robot-cloud/real-connect-20261113/brainstem-can-readonly-20261115T014429Z.json)
+同一时刻的 Brainstem 只读故障快照显示 `thunder-dualpose-can.service=failed`，四路 CAN 均为 `DOWN`，实际 USB 父路径与 unit 声明不一致（`can0` 实际 `1-2.1`，声明 `1-1.2`）。`can-check.py --check` 因此拒绝配置并退出；没有执行 `ip link`、重启或映射修正。`故障快照`
 
-隔离 Android 视频接收器随后完成真实 LAN WHEP 验收：当前源码构建的 x86_64 `com.doso.robot.videotest` 读取 `192.168.66.64:5050` 后进入 `视频：receiving`，原生 `whep-native-player` 节点存在，日志有 `setRemoteDescription`、`ontrack` 和持续 `getStats`；停止后当前会话释放。该窗口同时暴露并修复了 App 对 go2rtc `201` 无 `Location` 响应的兼容边界：仅 `backend=go2rtc` 接受此响应，native WHEP 仍要求资源地址。原始证据为 [`app-video-isolated-acceptance-20261115T031720Z.json`](D:/DOSO/artifacts/robot-cloud/real-connect-20261113/app-video-isolated-acceptance-20261115T031720Z.json)，代码回归见 App `whep-receiver.test.mjs`（34 项通过）。这仍不是正式 5052 或主 App 控制页验收。
+隔离 Android 视频接收器随后完成真实 LAN WHEP 验收：当前源码构建的 x86_64 `com.doso.robot.videotest` 读取 `192.168.66.64:5050` 后进入 `视频：receiving`，原生 `whep-native-player` 节点存在，日志有 `setRemoteDescription`、`ontrack` 和持续 `getStats`；停止后当前会话释放。该窗口同时暴露并修复了 App 对 go2rtc `201` 无 `Location` 响应的兼容边界：仅 `backend=go2rtc` 接受此响应，native WHEP 仍要求资源地址。原始证据为 `app-video-isolated-acceptance-20261115T031720Z.json`，代码回归见 App `whep-receiver.test.mjs`（34 项通过）。这仍不是正式 5052 或主 App 控制页验收。
 
 ## 未执行和已知限制
 
@@ -246,4 +246,4 @@ App 侧 `cloud-video`、`native-video-acceptance`、`whep-receiver`、视频 sur
 - 光照、外设与充电桩缺真实适配器；姿态/步态、Recovery/阻尼缺完整执行链，详见[未完成能力](docs/features.md)。电源电压使用现有电机母线接口。
 - 相机源内参的旋转畸变系数沿用原实现；标定数值、坐标轴及其与 JPEG 预览的几何对齐仍须实机验收。
 - 单关节 gRPC 统一索引已在当前 Brainstem 源码核对，现场 flowfix10 是否包含归一化尚未确认；不能把旧事件 ID 直接当 External 目标索引。
-一小时扩展窗口于 05:00:32 CST 启动，原计划 3600 秒、360 轮、1,440 次调用。开发机在窗口完成前意外重启，SDK 没有写出最终统计，结果记为 `INCOMPLETE`，不计入通过。[中断记录](D:/DOSO/artifacts/robot-cloud/5ghz-1h-20261120/RESULT.md)
+一小时扩展窗口于 05:00:32 CST 启动，原计划 3600 秒、360 轮、1,440 次调用。开发机在窗口完成前意外重启，SDK 没有写出最终统计，结果记为 `INCOMPLETE`，不计入通过。`中断记录`

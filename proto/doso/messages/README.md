@@ -17,5 +17,5 @@ existing service and generated type names remain available.
 | `tasks.proto` | Instructions and high-level task state |
 
 New message formats do not by themselves add RPCs or connect hardware data.
-See [the message catalog](../../docs/message-catalog.md) for fields, current
+See [the message catalog](../../../docs/message-catalog.md) for fields, current
 RPCs, data sources and validation status.

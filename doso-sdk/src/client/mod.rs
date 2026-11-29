@@ -12,6 +12,7 @@ use tonic::{
 const PROTOCOL_VERSION: u32 = 2;
 
 /// Connection settings for a DOSO robot via [`RobotClient`].
+#[derive(Debug, Clone)]
 pub struct RobotConfig {
     pub endpoint: String,
     pub client_id: String,

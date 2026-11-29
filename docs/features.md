@@ -1,6 +1,6 @@
 # 功能清单与验收状态
 
-更新于 2026-11-20。本页是功能进度的统一入口。方法签名由 [API 手册](api/README.md) 维护，消息字段由 [proto/messages](../proto/messages/) 定义，运行命令与最近测试结果见 [TESTING.md](../TESTING.md)。新增功能时同步这三处。
+更新于 2026-11-20。本页是功能进度的统一入口。方法签名由 [API 手册](api/README.md) 维护，消息字段由 [proto/messages](../proto/doso/messages) 定义，运行命令与最近测试结果见 [TESTING.md](../TESTING.md)。新增功能时同步这三处。
 
 “本地已测”表示真实 Rust/gRPC 或 Python 服务边界使用测试源通过相应检查，不表示机器人动作通过。下面逐项区分已有代码、数据/执行责任方和现场证据。未列现场通过的功能均未完成真机验收。
 
@@ -18,14 +18,14 @@ V1 本地控制与观测直接使用 `BrainstemClient → 13145`，不依赖 `50
 | 功能 | 接口或代码 | 责任方 | 验证与限制 |
 | --- | --- | --- | --- |
 | 连接、协议握手、三项身份 | `connect`、`with_config`、`system().info()`；[client](api/client.md) | Rust Tonic、System.Handshake；身份读设备配置与发布元数据 | 本地已测版本不兼容、缺身份字段、拒绝和超时；现场观察桥三项均缺失，正式机端握手未验收 |
-| 显式重新连接和握手 | `reconnect(&mut self)`；[实现](../src/client/mod.rs) | 原 Endpoint、同一凭据和 TLS 配置 | 本地检查新 TCP、刷新身份、失败保留旧快照；已知 UUID 改变/消失拒绝。既有流由应用重建，不重放命令、不自动申请控制 |
+| 显式重新连接和握手 | `reconnect(&mut self)`；[实现](../doso-sdk/src/client/mod.rs) | 原 Endpoint、同一凭据和 TLS 配置 | 本地检查新 TCP、刷新身份、失败保留旧快照；已知 UUID 改变/消失拒绝。既有流由应用重建，不重放命令、不自动申请控制 |
 | 凭据与加密 | `Config.api_key`、`tls_ca_certificate` | gRPC metadata、系统根/私有 CA、机器人 listener | 本地已测鉴权与 TLS；设备正式证书/ACL 和正式端点部署未验收 |
 | 错误、回执、未知提交 | [Error/Receipt 合同](results.md) | 原业务 owner 与 SDK | 本地已测请求身份、标准码、结构化原因、终态和应答丢失；接纳不等于动作完成 |
 | 订阅生命周期 | `watch_*`、Teleop、ExternalControl | 服务共享最多 8 个长流名额 | 本地已测取消、源错误、断流和额度释放。Brainstem 直连 IMU 和关节的 15 分钟真机结果见[观测流验收](REAL_ROBOT_ACCEPTANCE_MATRIX.md#3-imu关节-100hz状态查询和电压) |
 
 ## system
 
-[接口](api/system.md) · [Rust](../src/system/) · [消息](../proto/messages/system.proto)
+[接口](api/system.md) · [Rust](../doso-sdk/src/system) · [消息](../proto/doso/messages/system.proto)
 
 | 功能 | API | 实际来源 | 验证与限制 |
 | --- | --- | --- | --- |
@@ -39,7 +39,7 @@ V1 本地控制与观测直接使用 `BrainstemClient → 13145`，不依赖 `50
 
 ## motion
 
-[接口](api/motion.md) · [Rust](../src/motion/) · [消息](../proto/messages/motion.proto) · [外部控制器消息](../proto/messages/controller.proto)
+[接口](api/motion.md) · [Rust](../doso-sdk/src/motion) · [消息](../proto/doso/messages/motion.proto) · [外部控制器消息](../proto/doso/messages/controller.proto)
 
 | 功能 | API | 实际责任方 | 验证与限制 |
 | --- | --- | --- | --- |
@@ -61,7 +61,7 @@ V1 本地控制与观测直接使用 `BrainstemClient → 13145`，不依赖 `50
 
 ## localization
 
-[接口](api/localization.md) · [Rust](../src/localization/) · [消息](../proto/messages/localization.proto)
+[接口](api/localization.md) · [Rust](../doso-sdk/src/localization) · [消息](../proto/doso/messages/localization.proto)
 
 | 功能 | API | 实际责任方 | 验证与限制 |
 | --- | --- | --- | --- |
@@ -72,7 +72,7 @@ V1 本地控制与观测直接使用 `BrainstemClient → 13145`，不依赖 `50
 
 ## maps
 
-[接口](api/maps.md) · [Rust](../src/maps/) · [消息](../proto/messages/maps.proto)
+[接口](api/maps.md) · [Rust](../doso-sdk/src/maps) · [消息](../proto/doso/messages/maps.proto)
 
 | 功能 | API | 实际责任方 | 验证与限制 |
 | --- | --- | --- | --- |
@@ -86,7 +86,7 @@ V1 本地控制与观测直接使用 `BrainstemClient → 13145`，不依赖 `50
 
 ## navigation
 
-[接口](api/navigation.md) · [Rust](../src/navigation/) · [消息](../proto/messages/navigation.proto)
+[接口](api/navigation.md) · [Rust](../doso-sdk/src/navigation) · [消息](../proto/doso/messages/navigation.proto)
 
 | 功能 | API | 实际责任方 | 验证与限制 |
 | --- | --- | --- | --- |
@@ -100,7 +100,7 @@ V1 本地控制与观测直接使用 `BrainstemClient → 13145`，不依赖 `50
 
 ## observations
 
-[接口](api/observations.md) · [Rust](../src/observations/) · [消息](../proto/messages/observations.proto)
+[接口](api/observations.md) · [Rust](../doso-sdk/src/observations) · [消息](../proto/doso/messages/observations.proto)
 
 | 功能 | API | 实际来源 | 验证与限制 |
 | --- | --- | --- | --- |
@@ -117,7 +117,7 @@ V1 本地控制与观测直接使用 `BrainstemClient → 13145`，不依赖 `50
 
 ## tasks
 
-[接口](api/tasks.md) · [Rust](../src/tasks/) · [消息](../proto/messages/tasks.proto)
+[接口](api/tasks.md) · [Rust](../doso-sdk/src/tasks) · [消息](../proto/doso/messages/tasks.proto)
 
 | 功能 | 接口范围 | 实际责任方 | 验证与限制 |
 | --- | --- | --- | --- |
@@ -136,7 +136,7 @@ V1 本地控制与观测直接使用 `BrainstemClient → 13145`，不依赖 `50
 | Android | 独立 Rust bridge、host 合同测试 | APK/手机实装、真实相机/点云渲染与性能 |
 | 研发机身份 | THUNDER-DEV-001；永久 UUID `d82a831a-2e86-4b46-975b-3d42473583b7` 已登记并写入配置 | 正式 Gateway 三项身份读回、固件统一发布；不等于已绑定客户或开启云 |
 | 正式机端链路 | Brainstem `13145` 直连 SDK 已有客户端和只读历史证据 | Rust/C++ SDK 直连控制动作（站/坐/走/`damp`）的现场安全验收；`5052` Gateway 与 `External`/`Recovery` 不属于当前收敛交付范围 |
-| 云端 | SDK 本地 Teleop；robot-cloud 用户授权会话在机端桥接进入同一 Teleop | Claim/Hold/Release 本地闭环已通过；线上 Gateway、真机持权、速度载荷、许可/断云与公网视频按 [robot-cloud 进度](D:/DOSO/robot-cloud/PROGRESS.md)验收 |
+| 云端 | SDK 本地 Teleop；robot-cloud 用户授权会话在机端桥接进入同一 Teleop | Claim/Hold/Release 本地闭环已通过；线上 Gateway、真机持权、速度载荷、许可/断云与公网视频按 `robot-cloud 进度`验收 |
 
 现场历史事实及失败原因保留在 [TESTING.md](../TESTING.md#现场记录)，不把新源码、本地测试或短时连续读取写成整机已交付。
 

@@ -56,7 +56,7 @@ cargo run --example read_brainstem -- http://<robot>:13145
 | 项目 | 内容 |
 | --- | --- |
 | 目标 | 证明本地 SDK 命令经过原有仲裁、回执和安全状态链 |
-| SDK 入口 | 当前 `13145` 使用 `BrainstemClient::stand_up()`、`sit_down()`、`damp()`（`v0.0.1` 解析式阻尼软急停）、`control_status()` 和 `motor_status()`。[直连协议](../brainstem/protocol/brainstem_api/cms.proto) |
+| SDK 入口 | 当前 `13145` 使用 `BrainstemClient::stand_up()`、`sit_down()`、`damp()`（`v0.0.1` 解析式阻尼软急停）、`control_status()` 和 `motor_status()`。[直连协议](../proto/brainstem/brainstem_api/cms.proto) |
 | 前置 | System 门通过，身体处于可控的落地状态，电机输出和控制 owner 已记录，现场急停可用。 |
 | 执行 | 分别发送站起和坐下，通过 `control_status()` 和现场观察确认到达 Standing、Grounded，记录控制方、输出门和故障。姿态过渡中止保留为单独验收项，等待对应执行接口。 |
 | 通过标准 | 站坐 RPC 成功后，身体状态读回与实际姿态一致。完整通过还要求过渡中止后确认实际停稳并读回约定的安全状态。遥操作的零速度回执、释放租约均不能计为姿态中止通过。 |
@@ -142,9 +142,9 @@ cargo run --example navigate -- https://<gateway>:5052 <x> <y> <z> <yaw> <timeou
 
 | 门 | 结果 | 开始/结束 | 发布物与版本 | 证据目录 | 备注 |
 | --- | --- | --- | --- | --- | --- |
-| 1 System | `PASS`，局域网直连读回身体状态、控制方、租约、Profile、16 路电压和电机状态 | 2026-11-20 01:17:03–01:17:05 CST | `rust` / `54e9ae5` | [系统快照与判定](D:/DOSO/artifacts/robot-cloud/5ghz-concurrent-20261120/01-system-connect.json) | 明文 `13145`，mTLS 与正式设备身份另验 |
+| 1 System | `PASS`，局域网直连读回身体状态、控制方、租约、Profile、16 路电压和电机状态 | 2026-11-20 01:17:03–01:17:05 CST | `rust` / `54e9ae5` | `系统快照与判定` | 明文 `13145`，mTLS 与正式设备身份另验 |
 | 2 Motion | `NOT RUN` |  |  |  |  |
-| 3 Observations | `PASS`，5 GHz 并发 900 秒，360/360 次查询成功。IMU / 最差关节轴接收空窗为 269.473 / 271.880 ms | 2026-11-20 01:01:57–01:16:57 CST | `rust` / `54e9ae5` | [逐轴及查询记录](D:/DOSO/artifacts/robot-cloud/5ghz-concurrent-20261120/sdk.log) · [2.4 GHz 历史失败](D:/DOSO/artifacts/robot-cloud/sdk-soak-20261119T201433/RESULT.md) | 5 GHz 纯流对照也已通过。1 小时并发窗口待验 |
+| 3 Observations | `PASS`，5 GHz 并发 900 秒，360/360 次查询成功。IMU / 最差关节轴接收空窗为 269.473 / 271.880 ms | 2026-11-20 01:01:57–01:16:57 CST | `rust` / `54e9ae5` | `逐轴及查询记录` · `2.4 GHz 历史失败` | 5 GHz 纯流对照也已通过。1 小时并发窗口待验 |
 | 4 Localization/Maps | `NOT RUN` |  |  |  |  |
 | 5 Point cloud/Camera/Video | `FAIL`（relay 预热后相机临时桥通过；正式 5052、点云、App、公网未通过，冷启动不稳定） | 2026-11-15 | SDK 2bf587b | `D:\DOSO\artifacts\robot-cloud\real-connect-20261113` | 见相机窗口记录 |
 | 6 Navigation | `NOT RUN` |  |  |  |  |
@@ -186,14 +186,14 @@ SDK 本地合同回归为 124 项通过。5 GHz 明文局域网下，Brainstem �
 
 同一窗口冷启动时曾出现 go2rtc 请求 5 秒零字节超时；真实 WHEP 预热后连续请求恢复为 HTTP 200、约 0.12–0.99 秒，说明 relay 存在消费者/编码器就绪时序问题。临时桥已停止并清理，`50052` 与正式 `5052` 均不监听。因此本次通过只证明真实 relay 图像可被 SDK 消费和解码，不证明正式 Gateway 部署、冷启动就绪语义、手机 App 显示或公网 WHEP。局域网浏览器 WHEP 的独立通过证据仍为 `real-webrtc-acceptance-20261115.json`；公网和手机继续保持未验收。
 
-随后复核确认：正式 `lt-host` 未安装，`5050` 仍由独立 `gateway.video_probe` 提供；真实 LAN WHEP 查看器可连接并在 10 秒内将 `framesDecoded` 从 55 推进到 325，之后 5 次 JPEG 请求全部成功。该结果将 Gate 5 保持为 `FAIL/PASS_PARTIAL`，而不是正式 `PASS`：冷启动 readiness、正式 `5052`、App 真机和公网媒体仍未满足。正式部署门与 gRPC 独立 API key/TLS 要求见 robot-cloud [FORMAL_GATEWAY_5052_DEPLOYMENT_20261115.md](D:/DOSO/robot-cloud/docs/FORMAL_GATEWAY_5052_DEPLOYMENT_20261115.md)。
+随后复核确认：正式 `lt-host` 未安装，`5050` 仍由独立 `gateway.video_probe` 提供；真实 LAN WHEP 查看器可连接并在 10 秒内将 `framesDecoded` 从 55 推进到 325，之后 5 次 JPEG 请求全部成功。该结果将 Gate 5 保持为 `FAIL/PASS_PARTIAL`，而不是正式 `PASS`：冷启动 readiness、正式 `5052`、App 真机和公网媒体仍未满足。正式部署门与 gRPC 独立 API key/TLS 要求见 robot-cloud `FORMAL_GATEWAY_5052_DEPLOYMENT_20261115.md`。
 
 ## 2026-11-15 当前只读复核
 
-当前窗口的真实只读结果为：`5050` 相机状态 `200/streaming`、Orbbec 约 `29.6 FPS`；LAN WHEP 观看者预热后，连续 5 次快照均返回完整 JPEG（25,277–25,600 bytes，5 个不同哈希）。证据为 [`camera-warm-readonly-20261115T013709Z.json`](D:/DOSO/artifacts/robot-cloud/real-connect-20261113/camera-warm-readonly-20261115T013709Z.json)。同一窗口再次确认 `brainstem.service=inactive`、13146 未监听、正式 5052 未监听，因此这些快照不能升级为 SDK 单帧通过；它们只证明预热后的独立 5050 relay 可读。冷启动 503/等待、正式 Gateway、App 真机和公网媒体仍是 Gate 5 的未完成项。
+当前窗口的真实只读结果为：`5050` 相机状态 `200/streaming`、Orbbec 约 `29.6 FPS`；LAN WHEP 观看者预热后，连续 5 次快照均返回完整 JPEG（25,277–25,600 bytes，5 个不同哈希）。证据为 `camera-warm-readonly-20261115T013709Z.json`。同一窗口再次确认 `brainstem.service=inactive`、13146 未监听、正式 5052 未监听，因此这些快照不能升级为 SDK 单帧通过；它们只证明预热后的独立 5050 relay 可读。冷启动 503/等待、正式 Gateway、App 真机和公网媒体仍是 Gate 5 的未完成项。
 
-同窗口的机端故障快照确认 `thunder-dualpose-can.service` 因 USB-CAN 父路径与声明拓扑不一致而失败（`can0` 实际 `1-2.1`，unit 期望 `1-1.2`），四路接口均保持 `DOWN`。这解释了 Brainstem/13146 未启动，但不授权我们猜测映射或改动现场；后续维护窗口必须先由现场确认物理标签，再单独修正并重做 System 门。[只读快照](D:/DOSO/artifacts/robot-cloud/real-connect-20261113/brainstem-can-readonly-20261115T014429Z.json)
+同窗口的机端故障快照确认 `thunder-dualpose-can.service` 因 USB-CAN 父路径与声明拓扑不一致而失败（`can0` 实际 `1-2.1`，unit 期望 `1-1.2`），四路接口均保持 `DOWN`。这解释了 Brainstem/13146 未启动，但不授权我们猜测映射或改动现场；后续维护窗口必须先由现场确认物理标签，再单独修正并重做 System 门。`只读快照`
 
-隔离 App 真机窗口补充通过：x86_64 `com.doso.robot.videotest` 读取独立 `5050`，状态进入 `视频：receiving`，原生 `whep-native-player` 挂载且 `getStats` 持续推进；点击停止后当前 WHEP 会话释放。该结果只把“App 接收器”标为 `PASS_ISOLATED_REAL_DEVICE`，不改变正式 `5052`、主 App 控制页、云端公网媒体和 SDK Gateway 的未通过状态。证据为 [`app-video-isolated-acceptance-20261115T031720Z.json`](D:/DOSO/artifacts/robot-cloud/real-connect-20261113/app-video-isolated-acceptance-20261115T031720Z.json)。
+隔离 App 真机窗口补充通过：x86_64 `com.doso.robot.videotest` 读取独立 `5050`，状态进入 `视频：receiving`，原生 `whep-native-player` 挂载且 `getStats` 持续推进；点击停止后当前 WHEP 会话释放。该结果只把“App 接收器”标为 `PASS_ISOLATED_REAL_DEVICE`，不改变正式 `5052`、主 App 控制页、云端公网媒体和 SDK Gateway 的未通过状态。证据为 `app-video-isolated-acceptance-20261115T031720Z.json`。
 
-随后修复了真机 go2rtc 的实际 producer 配置：`streams.cam` 曾为空，旧配置恢复后又引用不存在的 `/usr/local/bin/lingtu_camera_webrtc`；已备份并切换到机端已安装的 `/opt/lingtu/current/bin/lingtu_camera_go2rtc_mpegts.py`，只重启 `go2rtc.service`。WHEP 重新返回 201，640×480 解码持续增长，0 丢包，查看器退出后 producer 子进程退出。该修复把独立 LAN 媒体源恢复为 `PASS_CURRENT_WINDOW`，但 Gate 5 仍为 `FAIL/PASS_PARTIAL`：正式 `5052`、正式 SDK 单帧/连续流、主 App 控制页和公网 WHEP 仍未通过。证据为 [`video-producer-pdeath-20261115.json`](D:/DOSO/artifacts/robot-cloud/real-connect-20261113/video-producer-pdeath-20261115.json) 和 [`camera-warm-current-20261115T0429Z.json`](D:/DOSO/artifacts/robot-cloud/real-connect-20261113/camera-warm-current-20261115T0429Z.json)。
+随后修复了真机 go2rtc 的实际 producer 配置：`streams.cam` 曾为空，旧配置恢复后又引用不存在的 `/usr/local/bin/lingtu_camera_webrtc`；已备份并切换到机端已安装的 `/opt/lingtu/current/bin/lingtu_camera_go2rtc_mpegts.py`，只重启 `go2rtc.service`。WHEP 重新返回 201，640×480 解码持续增长，0 丢包，查看器退出后 producer 子进程退出。该修复把独立 LAN 媒体源恢复为 `PASS_CURRENT_WINDOW`，但 Gate 5 仍为 `FAIL/PASS_PARTIAL`：正式 `5052`、正式 SDK 单帧/连续流、主 App 控制页和公网 WHEP 仍未通过。证据为 `video-producer-pdeath-20261115.json` 和 `camera-warm-current-20261115T0429Z.json`。

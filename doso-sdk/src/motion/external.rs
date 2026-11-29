@@ -54,7 +54,9 @@ impl<'a> Motion<'a> {
             request_id: format!("{id}:heartbeat"),
             client_id: command.client_id.clone(),
         };
-        let (sender, receiver) = mpsc::channel(1);
+        // Small bounded buffer (4) prevents 100 ms heartbeats from spuriously colliding with
+        // 200 Hz `publish_joints` calls while preserving tight backpressure on stalled links.
+        let (sender, receiver) = mpsc::channel(4);
         sender
             .send(rpc::ExternalControlRequest {
                 command: Some(command),

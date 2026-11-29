@@ -1,6 +1,6 @@
 [package]
 name = "doso-shm-ipc"
-version = "0.1.0"
+version.workspace = true
 edition = "2021"
 publish = false
 description = "POSIX /dev/shm and cross-platform lock-free seqlock ring buffers for Board-A sub-50us IPC"

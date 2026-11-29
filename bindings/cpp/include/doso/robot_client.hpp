@@ -149,6 +149,8 @@ class FfiApi {
 
   decltype(&doso_last_error) last_error{};
   decltype(&doso_robot_connect) robot_connect{};
+  decltype(&doso_robot_connect_with_tls) robot_connect_with_tls{};
+  decltype(&doso_robot_reconnect) robot_reconnect{};
   decltype(&doso_robot_free) robot_free{};
   decltype(&doso_robot_ping) robot_ping{};
   decltype(&doso_robot_id) robot_id{};
@@ -226,7 +228,7 @@ class FfiApi {
   template <typename Fn>
   Fn optional_symbol(const char* name) const noexcept {
 #if defined(_WIN32)
-    return reinterpret_cast<Fn>(GetProcAddress(lib_, name));
+    return reinterpret_cast<Fn>(reinterpret_cast<std::uintptr_t>(GetProcAddress(lib_, name)));
 #else
     return reinterpret_cast<Fn>(dlsym(lib_, name));
 #endif
@@ -249,13 +251,15 @@ class FfiApi {
 
   static void* open_library() {
     namespace fs = std::filesystem;
-    if (const char* env_path = std::getenv("DOSO_SDK_FFI_PATH")) {
-      if (*env_path != '\0') {
+    for (const char* env_name : {"DOSO_SDK_FFI_PATH", "DOSO_SDK_FFI_LIB"}) {
+      if (const char* env_path = std::getenv(env_name)) {
+        if (*env_path != '\0') {
 #if defined(_WIN32)
-        if (HMODULE h = LoadLibraryA(env_path)) return h;
+          if (HMODULE h = LoadLibraryA(env_path)) return h;
 #else
-        if (void* h = dlopen(env_path, RTLD_NOW | RTLD_LOCAL)) return h;
+          if (void* h = dlopen(env_path, RTLD_NOW | RTLD_LOCAL)) return h;
 #endif
+        }
       }
     }
 #if defined(_WIN32)
@@ -320,6 +324,8 @@ class FfiApi {
     }
     load(last_error, "doso_last_error");
     load(robot_connect, "doso_robot_connect");
+    load(robot_connect_with_tls, "doso_robot_connect_with_tls");
+    load(robot_reconnect, "doso_robot_reconnect");
     load(robot_free, "doso_robot_free");
     load(robot_ping, "doso_robot_ping");
     load(robot_id, "doso_robot_id");
@@ -887,11 +893,18 @@ class VoiceClient {
 class RobotClient {
  public:
   static RobotClient connect(const std::string& endpoint, const std::string& api_key = "",
-                             uint32_t timeout_ms = 10000) {
+                             uint32_t timeout_ms = 10000, const std::string& tls_ca_pem = "") {
     const auto& api = detail::FfiApi::instance();
-    DosoRobot* raw = api.robot_connect(endpoint.c_str(), api_key.c_str(), timeout_ms);
+    DosoRobot* raw = tls_ca_pem.empty()
+                         ? api.robot_connect(endpoint.c_str(), api_key.c_str(), timeout_ms)
+                         : api.robot_connect_with_tls(endpoint.c_str(), api_key.c_str(), timeout_ms,
+                                                      tls_ca_pem.c_str());
     if (!raw) api.throw_last("RobotClient::connect failed");
     return RobotClient(raw);
+  }
+
+  void reconnect() {
+    detail::check(detail::FfiApi::instance().robot_reconnect(handle_), "reconnect failed");
   }
 
   ~RobotClient() {

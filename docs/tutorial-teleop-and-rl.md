@@ -185,7 +185,7 @@ Thunder 轮足机器狗固定为 **16 轴**（前 12 轴腿部位置 PD，后 4 
 
 ### 4.3 方式 A（推荐）：用官方 `doso-rl-runner` 零代码部署 ONNX 策略
 
-无需自己写状态机、安全插值或倾覆保护。复制并修改 [thunder_16dof_deploy.yaml](file:///d:/inovxio/brain/DOSO-SDK/rl/doso-rl-runner/examples/thunder_16dof_deploy.yaml)：
+无需自己写状态机、安全插值或倾覆保护。复制并修改 [thunder_16dof_deploy.yaml](../rl/doso-rl-runner/examples/thunder_16dof_deploy.yaml)：
 
 1. 将 `policy_path` 指向你从 Isaac Lab / Isaac Gym 导出的 `.onnx` 模型；
 2. 按训练配置核对 `joint_ids_map`、`default_joint_pos`、`stiffness`、`damping`、`action_scale`、`obs_scales`、`history_length`；
@@ -339,4 +339,4 @@ sudo systemctl restart brainstem.service
 ```
 
 > **未来加装 B 板（LingTu）时如何切换？**
-> 只需把 `/etc/brainstem/brainstem-dds-bridge.env` 换成 [brainstem-dds-bridge.env](file:///d:/inovxio/brain/DOSO-SDK/deploy/thunder-dev-001/systemd/brainstem-dds-bridge.env)（监听 `:5053` 并设 `BRAINSTEM_DDS_ENABLED=true`，带 CycloneDDS 重新编译边车），同时在 B 板 `LingTu` 环境变量配置 `DOSO_LOW_LEVEL_ENDPOINT=http://<A板IP>:5053` 即可——**客户端 SDK 代码零改动**。
+> 只需把 `/etc/brainstem/brainstem-dds-bridge.env` 换成 `brainstem-dds-bridge.env`（监听 `:5053` 并设 `BRAINSTEM_DDS_ENABLED=true`，带 CycloneDDS 重新编译边车），同时在 B 板 `LingTu` 环境变量配置 `DOSO_LOW_LEVEL_ENDPOINT=http://<A板IP>:5053` 即可——**客户端 SDK 代码零改动**。

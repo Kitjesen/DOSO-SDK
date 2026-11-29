@@ -2,7 +2,7 @@
 
 V1 主实现是异步 Rust SDK。本地运动与实时观测直接通过 `BrainstemClient` 连接机器狗 `13145`；地图、SLAM、导航和高层任务保留 `DosoClient` 的七域合同，只有在对应 LingTu owner 可用时才连接可选 Gateway。实现与验证范围见 [gRPC 推进记录](grpc-v1-progress.md)，产品阶段见 [V1 计划](v1-plan.md)。
 
-云端相关内容核对日期为2026-11-08。当前云端产品状态和下一阶段由 [robot-cloud推进记录](D:/DOSO/robot-cloud/PROGRESS.md) 维护，本页说明SDK与云端的职责和连接关系。
+云端相关内容核对日期为2026-11-08。当前云端产品状态和下一阶段由 `robot-cloud推进记录` 维护，本页说明SDK与云端的职责和连接关系。
 
 ![DOSO Rust SDK与云端架构总览](images/doso-sdk-architecture-cloud-20261107.png)
 
@@ -12,13 +12,13 @@ V1 主实现是异步 Rust SDK。本地运动与实时观测直接通过 `Brains
 
 | 领域 | 面向开发者的职责 | 机器人端责任方 |
 | --- | --- | --- |
-| [system](../src/system/mod.rs) | 固件版本、机器人版本、机器人 ID、能力、模式、健康与就绪 | ProductControl、Gateway、Brainstem 状态 |
-| [motion](../src/motion/mod.rs) | 站坐、电机、Profile、遥操作、外部逐关节控制、停止与身体状态 | LingTu 运动仲裁、Brainstem |
-| [localization](../src/localization/mod.rs) | 位姿、坐标系、定位状态与重定位 | LingTu SLAM 和定位 |
-| [maps](../src/maps/mod.rs) | 建图、地图列表、保存、加载与操作结果 | ProductControl、SLAM、mapd |
-| [navigation](../src/navigation/mod.rs) | 导航目标、路径与任务生命周期 | LingTu navd |
-| [observations](../src/observations/mod.rs) | IMU、关节、相机、点云等可用观测 | 对应设备或感知服务 |
-| [tasks](../src/tasks/mod.rs) | 巡检、跟随、自然语言指令等高层任务 | LingTu 对应任务 owner |
+| [system](../doso-sdk/src/system/mod.rs) | 固件版本、机器人版本、机器人 ID、能力、模式、健康与就绪 | ProductControl、Gateway、Brainstem 状态 |
+| [motion](../doso-sdk/src/motion/mod.rs) | 站坐、电机、Profile、遥操作、外部逐关节控制、停止与身体状态 | LingTu 运动仲裁、Brainstem |
+| [localization](../doso-sdk/src/localization/mod.rs) | 位姿、坐标系、定位状态与重定位 | LingTu SLAM 和定位 |
+| [maps](../doso-sdk/src/maps/mod.rs) | 建图、地图列表、保存、加载与操作结果 | ProductControl、SLAM、mapd |
+| [navigation](../doso-sdk/src/navigation/mod.rs) | 导航目标、路径与任务生命周期 | LingTu navd |
+| [observations](../doso-sdk/src/observations/mod.rs) | IMU、关节、相机、点云等可用观测 | 对应设备或感知服务 |
+| [tasks](../doso-sdk/src/tasks/mod.rs) | 巡检、跟随、自然语言指令等高层任务 | LingTu 对应任务 owner |
 
 表格定义领域职责，当前可调用的方法和未完成能力见 [Rust SDK](usage.md)。连接配置属于 `client`；`system` 提供系统查询。SDK 提交请求、读取状态和结果，机器人端继续管理产品生命周期、运动权限、SLAM 和规划。下图和接口描述反映代码状态，不代表已部署或完成实机验收。
 
@@ -84,7 +84,7 @@ SDK 的远程入口已切换到 gRPC，ProductControl 的本机 HTTP 服务仍�
 
 2026-11-18 权限边界保持分层：设备凭据不授予云管理权，云端不提供任意 gRPC 透传和远程运控。`robot-cloud` 只负责账号、设备归属、许可、连接历史和只读状态；机器狗上的 `doso-cloud-link` 通过 `13146` 读取 `GetControlStatus` 后上报。运动控制、External 策略和安全停止只能由本地 SDK 调用 `13145`，不会由云端桥接或 MQTT 转发。媒体观看使用独立许可。系统 gRPC 公开查询按业务字段投影，普通客户不获得平台映射、许可版本、投递队列和内部配置；协议必需的请求身份、坐标/时间和并发切换校验不作为客户设置展示。
 
-云端账号/设备后端管理设备归属、用户许可和最新状态，PostgreSQL保存业务数据。业务后端通过HTTPS与 `doso-cloud-gateway` 查询和同步状态；云网关经Mosquitto与机器狗上的 `doso-cloud-link` 使用MQTT 5/mTLS通信。机器狗云连接读取本机Brainstem `GetControlStatus`，来源为只读gRPC端口 `127.0.0.1:13146`。App、SDK与云端共用同一永久 `robot_id`（UUID v4）。云端工程源码位于 `D:\DOSO\robot-cloud`：`robot/`运行在机器狗，`cloud/`部署到服务器，`shared/`编译进两端，`tools/`供联调和部署使用；详情见 [robot-cloud架构](D:/DOSO/robot-cloud/ARCHITECTURE.md)。
+云端账号/设备后端管理设备归属、用户许可和最新状态，PostgreSQL保存业务数据。业务后端通过HTTPS与 `doso-cloud-gateway` 查询和同步状态；云网关经Mosquitto与机器狗上的 `doso-cloud-link` 使用MQTT 5/mTLS通信。机器狗云连接读取本机Brainstem `GetControlStatus`，来源为只读gRPC端口 `127.0.0.1:13146`。App、SDK与云端共用同一永久 `robot_id`（UUID v4）。云端工程源码位于 `D:\DOSO\robot-cloud`：`robot/`运行在机器狗，`cloud/`部署到服务器，`shared/`编译进两端，`tools/`供联调和部署使用；详情见 `robot-cloud架构`。
 
 本地直接控制使用 `BrainstemClient` 的 `13145` 连接。云端接口只覆盖设备管理和只读远程状态，不能获得 `13145` 的通用控制隧道。External 逐关节控制属于本地 SDK 能力，不由云端开放通用转发。`DosoClient` 的 `5052` 高层入口仅在未来 LingTu Gateway 部署时启用。视频是独立媒体链路，部署与验收由云端项目维护。
 
@@ -174,16 +174,16 @@ native client作为Host加载的本地库提供C ABI与DDS通信。逐帧命令�
 
 | 责任 | 代码位置 | 状态与具体实现 |
 | --- | --- | --- |
-| 对外RPC与消息 | [motion.proto](../proto/motion.proto)、[controller.proto](../proto/messages/controller.proto) | 合同保留：`Controller`查询、`ExternalControl`双向流、六种流内动作和关节字段 |
-| Rust公开接口 | [motion/external.rs](../src/motion/external.rs)、[lib.rs](../src/lib.rs) | 合同保留：会话、帧发布、后台回执、心跳、本地状态缓存及公共导出 |
+| 对外RPC与消息 | [motion.proto](../proto/doso/motion.proto)、[controller.proto](../proto/doso/messages/controller.proto) | 合同保留：`Controller`查询、`ExternalControl`双向流、六种流内动作和关节字段 |
+| Rust公开接口 | [motion/external.rs](../doso-sdk/src/motion/external.rs)、[lib.rs](../doso-sdk/src/lib.rs) | 合同保留：会话、帧发布、后台回执、心跳、本地状态缓存及公共导出 |
 | 机器人公开服务 | [rpc/services.py](../../lingtu/src/gateway/rpc/services.py)、[rpc/external.py](../../lingtu/src/gateway/rpc/external.py) | 未在当前直接路径启用：两个RPC入口、请求检查、命令路由、反馈与断线清理 |
 | Host命令入口 | [nav/commands/module.py](../../lingtu/src/nav/commands/module.py)、[native/commands.py](../../lingtu/src/nav/adapters/native/commands.py) | 待收敛：外控命令、session及ACK关联 |
-| 本地C ABI与DDS | [native/abi.py](../../lingtu/src/nav/adapters/native/abi.py)、[client_c.cpp](../../lingtu/src/nav/cpp/client/client_c.cpp)、[client.cpp](../../lingtu/src/nav/cpp/client/client.cpp) | 待收敛：生命周期请求、关节/心跳DDS发布和状态读取 |
+| 本地C ABI与DDS | [native/abi.py](../../lingtu/src/nav/adapters/native/abi.py)、`client_c.cpp`、`client.cpp` | 待收敛：生命周期请求、关节/心跳DDS发布和状态读取 |
 | driver执行入口 | [posture.cpp](../../lingtu/src/drivers/real/motion/posture.cpp)、[main.cpp](../../lingtu/src/drivers/real/motion/main.cpp) | 待收敛：进入条件、生命周期执行、持续消费关节帧与心跳 |
 | DOSO机器人适配 | [robots/doso/doso.cpp](../../lingtu/src/drivers/real/motion/robots/doso/doso.cpp) | 待收敛：转发关节五字段、使能/禁用与状态 |
-| 内部Brainstem客户端 | [brainstem/src/external.cpp](../brainstem/src/external.cpp)、[BrainstemExternalClient](../src/brainstem/mod.rs) | 已实装并通过 Rust/C++ gRPC 闭环单测；driver 或外部客户程序持有会话 token |
-| Brainstem内部API | [external.proto](../brainstem/protocol/brainstem_api/external.proto) | **`v0.0.1` 已接入**：`ExternalService` + `ExternalRuntime` + [HardwareExternal](../../brainstem/thunder/lib/src/external/hardware_external.dart) 挂载于 `:13145`，受 `ControlArbiter` 与 `SafetyGate` 仲裁 |
-| 电机硬件入口 | [thunder.dart](../../brainstem/thunder/bin/thunder.dart)、[real_joint.dart](../../brainstem/thunder/lib/src/real_joint.dart) | 唯一 `JointCommandMux` 与 `SafetyGate`：Layer-1 内置策略与 Layer-2 External（5 项 MIT 帧 `validateExternalTargets`/`sendExternalTargets`）共享同一 `RealJoint` |
+| 内部Brainstem客户端 | `brainstem/src/external.cpp`、[BrainstemExternalClient](../doso-sdk/src/brainstem/mod.rs) | 已实装并通过 Rust/C++ gRPC 闭环单测；driver 或外部客户程序持有会话 token |
+| Brainstem内部API | [external.proto](../proto/brainstem/brainstem_api/external.proto) | **`v0.0.1` 已接入**：`ExternalService` + `ExternalRuntime` + `HardwareExternal` 挂载于 `:13145`，受 `ControlArbiter` 与 `SafetyGate` 仲裁 |
+| 电机硬件入口 | `thunder.dart`、`real_joint.dart` | 唯一 `JointCommandMux` 与 `SafetyGate`：Layer-1 内置策略与 Layer-2 External（5 项 MIT 帧 `validateExternalTargets`/`sendExternalTargets`）共享同一 `RealJoint` |
 
 客户部署自己的推理程序和模型；当前SDK提供控制接入，模型安装、上传和自动启动不属于已实现API。外部控制先准备整帧目标，再显式使能。实际调用方式见[逐方法对应表和示例](api/motion.md#接口与代码对应)，实现验证及现场边界见[推进记录](grpc-v1-progress.md#外部运控模式2026-11-07)。
 

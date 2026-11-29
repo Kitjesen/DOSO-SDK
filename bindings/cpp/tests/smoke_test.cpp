@@ -24,6 +24,8 @@ int main() {
 
   auto robot = doso::RobotClient::connect(endpoint, "", 3000);
   robot.ping();
+  robot.reconnect();
+  robot.ping();
   assert(robot.firmware_version() == "doso-ffi-test");
   assert(robot.robot_id() == "8f7e1c62-0a4d-4b89-96e2-6c47b03db1a5");
 

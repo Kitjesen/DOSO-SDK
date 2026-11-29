@@ -121,6 +121,9 @@ size_t doso_last_error(char* buf, size_t cap);
 
 /* Connection & Identity */
 DosoRobot* doso_robot_connect(const char* endpoint, const char* api_key, uint32_t timeout_ms);
+DosoRobot* doso_robot_connect_with_tls(const char* endpoint, const char* api_key,
+                                       uint32_t timeout_ms, const char* tls_ca_pem);
+int32_t doso_robot_reconnect(DosoRobot* robot);
 void doso_robot_free(DosoRobot* robot);
 int32_t doso_robot_ping(const DosoRobot* robot);
 size_t doso_robot_id(const DosoRobot* robot, char* buf, size_t cap);

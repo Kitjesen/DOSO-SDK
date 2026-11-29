@@ -67,7 +67,7 @@ let status = robot.control_status().await?;
 `robot.external()` 返回同一 Brainstem 连接上的 `BrainstemExternalClient`。它提供 `enter`、`enable`、`heartbeat`、`control`、`disable`、`exit` 和 `status`，用于客户自己的逐关节策略。进入 External 前必须由 Brainstem 接纳会话，帧流断开后 SDK 不重放旧帧。
 
 > [!NOTE]
-> **v0.0.1 服务状态**：`RobotExternalControl` 已接入 Brainstem `v0.0.1` 双层策略内核（[HardwareExternal](../../../brainstem/thunder/lib/src/external/hardware_external.dart) + [RealJoint SafetyGate](../../../brainstem/thunder/lib/src/real_joint.dart)，待部署至 `THUNDER-DEV-001` 并完成真机安全窗口验收）；`RobotRecovery` 仍通过 `brainstem.env` 关闭（`THUNDER_RECOVERY_MODEL_CONFIG` 未设置），在未验收前不挂载。
+> **v0.0.1 服务状态**：`RobotExternalControl` 已接入 Brainstem `v0.0.1` 双层策略内核（`HardwareExternal` + `RealJoint SafetyGate`，待部署至 `THUNDER-DEV-001` 并完成真机安全窗口验收）；`RobotRecovery` 仍通过 `brainstem.env` 关闭（`THUNDER_RECOVERY_MODEL_CONFIG` 未设置），在未验收前不挂载。
 
 ## 只读稳定性测试
 

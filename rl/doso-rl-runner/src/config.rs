@@ -5,6 +5,28 @@ use serde::{Deserialize, Serialize};
 
 pub const NUM_JOINTS: usize = 16;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ObsLayout {
+    /// Legacy 57D: ang_vel(3) + gravity(3) + cmd_vel(3) + dof_pos_16_zero_wheels(16) + dof_vel_16(16) + last_action_16(16).
+    #[default]
+    Standard57,
+    /// Thunder W5 53D (`flat_w5`): ang_vel(3) + gravity(3) + cmd_vel(3) + dof_pos_12(12) + dof_vel_16(16) + last_action_16(16).
+    ThunderW5_53,
+    /// Thunder TH3F11 58D (`height_th3f11`): ang_vel(3) + gravity(3) + cmd_vel(3) + cmd_height(1) + dof_pos_16_zero_wheels(16) + dof_vel_16(16) + last_action_16(16).
+    ThunderHeight58,
+}
+
+impl ObsLayout {
+    pub const fn single_dim(self) -> usize {
+        match self {
+            Self::Standard57 => 57,
+            Self::ThunderW5_53 => 53,
+            Self::ThunderHeight58 => 58,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ObsScales {
     pub lin_vel: f64,
@@ -39,6 +61,10 @@ pub struct DeployConfig {
     pub wheel_indices: Vec<usize>,
     #[serde(default)]
     pub obs_scales: ObsScales,
+    #[serde(default)]
+    pub obs_layout: ObsLayout,
+    #[serde(default = "default_body_height_m")]
+    pub body_height_m: f64,
     #[serde(default = "default_history_length")]
     pub history_length: usize,
     #[serde(default = "default_fix_stand_duration_s")]
@@ -65,6 +91,10 @@ fn default_wheel_indices() -> Vec<usize> {
 
 fn default_history_length() -> usize {
     1
+}
+
+fn default_body_height_m() -> f64 {
+    0.44057
 }
 
 fn default_fix_stand_duration_s() -> f64 {
@@ -114,6 +144,8 @@ impl Default for DeployConfig {
             action_clip: default_action_clip(),
             wheel_indices: default_wheel_indices(),
             obs_scales: ObsScales::default(),
+            obs_layout: ObsLayout::Standard57,
+            body_height_m: default_body_height_m(),
             history_length: default_history_length(),
             fix_stand_duration_s: default_fix_stand_duration_s(),
             max_tilt_cos: default_max_tilt_cos(),
@@ -203,6 +235,18 @@ impl DeployConfig {
         if self.history_length == 0 {
             bail!("history_length must be >= 1");
         }
+        if self.obs_layout == ObsLayout::ThunderW5_53 && self.wheel_indices.len() != 4 {
+            bail!(
+                "obs_layout thunder_w5_53 requires exactly 4 wheel_indices, got {}",
+                self.wheel_indices.len()
+            );
+        }
+        if !self.body_height_m.is_finite() || !(0.10..=0.60).contains(&self.body_height_m) {
+            bail!(
+                "body_height_m must be finite and within [0.10, 0.60], got {}",
+                self.body_height_m
+            );
+        }
         if !self.fix_stand_duration_s.is_finite() || self.fix_stand_duration_s < 0.1 {
             bail!("fix_stand_duration_s must be >= 0.1");
         }
@@ -246,8 +290,12 @@ impl DeployConfig {
         self.wheel_indices.contains(&hw_idx)
     }
 
+    pub fn single_obs_dim(&self) -> usize {
+        self.obs_layout.single_dim()
+    }
+
     pub fn obs_dim(&self) -> usize {
-        57 * self.history_length
+        self.single_obs_dim() * self.history_length
     }
 }
 
@@ -261,7 +309,8 @@ mod tests {
             .join("examples")
             .join("thunder_16dof_deploy.yaml");
         let cfg = DeployConfig::from_path(&path).unwrap();
-        assert_eq!(cfg.obs_dim(), 57);
+        assert_eq!(cfg.obs_layout, ObsLayout::ThunderW5_53);
+        assert_eq!(cfg.obs_dim(), 53);
         assert_eq!(cfg.wheel_indices, vec![12, 13, 14, 15]);
         let sibling_brainstem =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../brainstem");

@@ -10,17 +10,17 @@
 
 | 功能 | 方法 | Rust实现 |
 | --- | --- | --- |
-| 站起与坐下 | [stand_up](#stand_up)、[sit_down](#sit_down) | [posture.rs](../../src/motion/posture.rs) |
-| 机身高度调节 | `body_height_status`、`set_body_height` | [height.rs](../../src/motion/height.rs) |
-| 摔倒恢复 | `recovery_status`、`recovery_enter`、`recovery_enable`、`recovery_heartbeat`、`recovery_start`、`recovery_cancel`、`recovery_exit` | [recovery.rs](../../src/motion/recovery.rs) |
-| 电机与策略 | [enable_motors](#enable_motors)、[disable_motors](#disable_motors)、[profile](#profile)、[switch_profile](#switch_profile) | [motors.rs](../../src/motion/motors.rs)、[profile.rs](../../src/motion/profile.rs) |
-| 自定义控制器 | [controller](#controller)、[external_control](#external_control)、[外部会话方法](#外部会话方法) | [external.rs](../../src/motion/external.rs) |
-| 停止、复位与恢复 | [stop](#stop)、[emergency_stop](#emergency_stop)、[clear_emergency_stop](#clear_emergency_stop)、[resume](#resume) | [stop.rs](../../src/motion/stop.rs)、[resume.rs](../../src/motion/resume.rs) |
-| 身体与控制状态 | [body_state](#body_state)、[watch_body_state](#watch_body_state)、[control_status](#control_status)、[control_state](#control_state)、[watch_control_state](#watch_control_state) | [body.rs](../../src/motion/body.rs)、[control.rs](../../src/motion/control.rs) |
-| 运动诊断快照 | [status](#status)、[watch_state](#watch_state)、[watch_state_at](#watch_state_at) | [status.rs](../../src/motion/status.rs)、[watch.rs](../../src/motion/watch.rs) |
-| 定位运动反馈 | [velocity](#velocity)、[watch_velocity](#watch_velocity)、[odometry](#odometry)、[watch_odometry](#watch_odometry) | [velocity.rs](../../src/motion/velocity.rs)、[odometry.rs](../../src/motion/odometry.rs) |
-| 控制权管理 | [claim_control](#claim_control)、[claim](#claim)、[会话 control_state](#会话-control_state)、[release_control](#release_control) | [teleop.rs](../../src/motion/teleop.rs) |
-| 受控遥操作 | [teleop](#teleop)、[publish_velocity](#publish_velocity)、[send_velocity](#send_velocity)、[latest_reply](#latest_reply)、[hold](#hold)、[close](#close) | [teleop.rs](../../src/motion/teleop.rs) |
+| 站起与坐下 | [stand_up](#stand_up)、[sit_down](#sit_down) | [posture.rs](../../doso-sdk/src/motion/posture.rs) |
+| 机身高度调节 | `body_height_status`、`set_body_height` | [height.rs](../../doso-sdk/src/motion/height.rs) |
+| 摔倒恢复 | `recovery_status`、`recovery_enter`、`recovery_enable`、`recovery_heartbeat`、`recovery_start`、`recovery_cancel`、`recovery_exit` | [recovery.rs](../../doso-sdk/src/motion/recovery.rs) |
+| 电机与策略 | [enable_motors](#enable_motors)、[disable_motors](#disable_motors)、[profile](#profile)、[switch_profile](#switch_profile) | [motors.rs](../../doso-sdk/src/motion/motors.rs)、[profile.rs](../../doso-sdk/src/motion/profile.rs) |
+| 自定义控制器 | [controller](#controller)、[external_control](#external_control)、[外部会话方法](#外部会话方法) | [external.rs](../../doso-sdk/src/motion/external.rs) |
+| 停止、复位与恢复 | [stop](#stop)、[emergency_stop](#emergency_stop)、[clear_emergency_stop](#clear_emergency_stop)、[resume](#resume) | [stop.rs](../../doso-sdk/src/motion/stop.rs)、[resume.rs](../../doso-sdk/src/motion/resume.rs) |
+| 身体与控制状态 | [body_state](#body_state)、[watch_body_state](#watch_body_state)、[control_status](#control_status)、[control_state](#control_state)、[watch_control_state](#watch_control_state) | [body.rs](../../doso-sdk/src/motion/body.rs)、[control.rs](../../doso-sdk/src/motion/control.rs) |
+| 运动诊断快照 | [status](#status)、[watch_state](#watch_state)、[watch_state_at](#watch_state_at) | [status.rs](../../doso-sdk/src/motion/status.rs)、[watch.rs](../../doso-sdk/src/motion/watch.rs) |
+| 定位运动反馈 | [velocity](#velocity)、[watch_velocity](#watch_velocity)、[odometry](#odometry)、[watch_odometry](#watch_odometry) | [velocity.rs](../../doso-sdk/src/motion/velocity.rs)、[odometry.rs](../../doso-sdk/src/motion/odometry.rs) |
+| 控制权管理 | [claim_control](#claim_control)、[claim](#claim)、[会话 control_state](#会话-control_state)、[release_control](#release_control) | [teleop.rs](../../doso-sdk/src/motion/teleop.rs) |
+| 受控遥操作 | [teleop](#teleop)、[publish_velocity](#publish_velocity)、[send_velocity](#send_velocity)、[latest_reply](#latest_reply)、[hold](#hold)、[close](#close) | [teleop.rs](../../doso-sdk/src/motion/teleop.rs) |
 
 ## 共同约定
 
@@ -101,7 +101,7 @@ async fn change_posture(
 
 示例等待目标身体状态。应用可用 `tokio::time::timeout` 限定本地等待，超时后的动作结果继续通过状态核查。
 
-源码见[姿态请求](../../src/motion/posture.rs)。
+源码见[姿态请求](../../doso-sdk/src/motion/posture.rs)。
 
 ## 电机与策略
 
@@ -125,7 +125,7 @@ pub async fn disable_motors(&self, request_id: Option<&str>) -> Result<CommandRe
 
 电机回执描述执行端命令结果，`motor_output_enabled` 描述软件输出门。逐电机实际状态继续由电机诊断查询核查，软件门与命令ACK各自不能单独证明全部电机的物理输出状态。没有walking lease也可提交失能。软件急停活动时允许失能请求通过Gateway运动守卫，Gateway租约、native操作者权限及Brainstem其他物理owner的限制继续有效。正常任务执行中需先取消或停止任务，急停或控制循环恢复hold下可提交失能。
 
-电机ACK未知时返回 `UNAVAILABLE`，机器原因为 `enable_motors_ack_unknown` 或 `disable_motors_ack_unknown`。保留原请求ID，并通过状态查询核查实际结果。源码见[电机操作](../../src/motion/motors.rs)。
+电机ACK未知时返回 `UNAVAILABLE`，机器原因为 `enable_motors_ack_unknown` 或 `disable_motors_ack_unknown`。保留原请求ID，并通过状态查询核查实际结果。源码见[电机操作](../../doso-sdk/src/motion/motors.rs)。
 
 ```rust,no_run
 use doso_sdk::DosoClient;
@@ -193,7 +193,7 @@ async fn switch_prepared_profile(
 }
 ```
 
-示例运行前需已满足Grounded、电机关闭和控制权释放条件。以上接口的本地合同验证与设备现场验收分别记录。源码见[策略操作](../../src/motion/profile.rs)，Gateway复用共享body事务。
+示例运行前需已满足Grounded、电机关闭和控制权释放条件。以上接口的本地合同验证与设备现场验收分别记录。源码见[策略操作](../../doso-sdk/src/motion/profile.rs)，Gateway复用共享body事务。
 
 ## 速度档位
 
@@ -235,7 +235,7 @@ pub async fn recovery_exit(&self, session_id: &str, request_id: Option<&str>) ->
 
 1. `recovery_status()` 只读查询可用性（`availability == 2` 表示 `AVAILABLE`）、当前阶段、进度与模型 ID；
 2. 需以同一 `session_id` 按顺序执行 `recovery_enter` → `recovery_enable` → `recovery_start`，并在执行期间周期发送 `recovery_heartbeat`；
-3. 可随时调用 `recovery_cancel` 中止并切入保护，结束后调用 `recovery_exit` 释放恢复会话。源码见[摔倒恢复](../../src/motion/recovery.rs)。
+3. 可随时调用 `recovery_cancel` 中止并切入保护，结束后调用 `recovery_exit` 释放恢复会话。源码见[摔倒恢复](../../doso-sdk/src/motion/recovery.rs)。
 
 ## 停止与急停复位
 
@@ -287,7 +287,7 @@ async fn reset_estop(robot: &DosoClient) -> Result<(), Box<dyn std::error::Error
 }
 ```
 
-源码见[停止操作](../../src/motion/stop.rs)。
+源码见[停止操作](../../doso-sdk/src/motion/stop.rs)。
 
 ### resume
 
@@ -314,7 +314,7 @@ async fn resume_motion(robot: &DosoClient) -> Result<(), Box<dyn std::error::Err
 }
 ```
 
-源码见[恢复操作](../../src/motion/resume.rs)。
+源码见[恢复操作](../../doso-sdk/src/motion/resume.rs)。
 
 ## 身体与控制状态
 
@@ -405,7 +405,7 @@ async fn inspect(robot: &DosoClient) -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-订阅示例见[站起与坐下](#stand_up)。源码见[身体状态](../../src/motion/body.rs)和[控制状态](../../src/motion/control.rs)。
+订阅示例见[站起与坐下](#stand_up)。源码见[身体状态](../../doso-sdk/src/motion/body.rs)和[控制状态](../../doso-sdk/src/motion/control.rs)。
 
 ## 运动诊断快照
 
@@ -449,7 +449,7 @@ async fn read_status(robot: &DosoClient) -> Result<(), Box<dyn std::error::Error
 }
 ```
 
-采用默认目标频率时，将示例中的 `watch_state_at(50)` 改为 `watch_state()`。源码见[状态查询](../../src/motion/status.rs)和[状态订阅](../../src/motion/watch.rs)。
+采用默认目标频率时，将示例中的 `watch_state_at(50)` 改为 `watch_state()`。源码见[状态查询](../../doso-sdk/src/motion/status.rs)和[状态订阅](../../doso-sdk/src/motion/watch.rs)。
 
 ## 定位运动反馈
 
@@ -529,7 +529,7 @@ async fn feedback(robot: &DosoClient) -> Result<(), Box<dyn std::error::Error>> 
 }
 ```
 
-源码见[速度](../../src/motion/velocity.rs)和[里程计](../../src/motion/odometry.rs)。
+源码见[速度](../../doso-sdk/src/motion/velocity.rs)和[里程计](../../doso-sdk/src/motion/odometry.rs)。
 
 ## 受控遥操作
 
@@ -736,7 +736,7 @@ async fn send_then_hold(
 }
 ```
 
-完整实现见[遥操作会话](../../src/motion/teleop.rs)，协议见[Motion 服务](../../proto/motion.proto)和[运动消息](../../proto/messages/motion.proto)。
+完整实现见[遥操作会话](../../doso-sdk/src/motion/teleop.rs)，协议见[Motion 服务](../../proto/doso/motion.proto)和[运动消息](../../proto/doso/messages/motion.proto)。
 
 ## 自定义控制器
 
@@ -744,7 +744,7 @@ async fn send_then_hold(
 
 ### 接口与代码对应
 
-以下方法实现在 [external.rs](../../src/motion/external.rs)。RPC定义在 [proto/motion.proto](../../proto/motion.proto)，消息字段定义在 [proto/messages/controller.proto](../../proto/messages/controller.proto)。`ExternalControl`会话方法共用一条双向流，后台接收回执及状态，`state()`和`latest_reply()`读取本地缓存。
+以下方法实现在 [external.rs](../../doso-sdk/src/motion/external.rs)。RPC定义在 [proto/motion.proto](../../proto/doso/motion.proto)，消息字段定义在 [proto/messages/controller.proto](../../proto/doso/messages/controller.proto)。`ExternalControl`会话方法共用一条双向流，后台接收回执及状态，`state()`和`latest_reply()`读取本地缓存。
 
 | Rust接口 | 公共RPC或流内动作 | 机器人端处理 |
 | --- | --- | --- |
@@ -882,4 +882,4 @@ async fn run_external(
 
 调用前由客户完成策略初始化，`initial_targets`和`next_targets`来自其真实控制程序。进入前的站坐与电机准备沿用已有接口。示例中的20ms节拍表达调用方式，目标设备性能与控制效果仍需现场验收。
 
-源码见[外部会话](../../src/motion/external.rs)，消息见[控制器协议](../../proto/messages/controller.proto)。
+源码见[外部会话](../../doso-sdk/src/motion/external.rs)，消息见[控制器协议](../../proto/doso/messages/controller.proto)。

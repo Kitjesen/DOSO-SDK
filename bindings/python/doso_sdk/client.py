@@ -322,12 +322,13 @@ class MotorInfo:
 
 
 def _find_library() -> Path:
-    env_path = os.environ.get("DOSO_SDK_FFI_PATH")
-    if env_path:
-        p = Path(env_path)
-        if p.is_file():
-            return p
-        raise DosoError(f"DOSO_SDK_FFI_PATH does not exist: {env_path}")
+    for env_name in ("DOSO_SDK_FFI_PATH", "DOSO_SDK_FFI_LIB"):
+        env_path = os.environ.get(env_name)
+        if env_path:
+            p = Path(env_path)
+            if p.is_file():
+                return p
+            raise DosoError(f"{env_name} does not exist: {env_path}")
 
     if sys.platform == "win32":
         lib_name = "doso_sdk_ffi.dll"
@@ -364,6 +365,15 @@ def _lib() -> ctypes.CDLL:
 
     lib.doso_robot_connect.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint32]
     lib.doso_robot_connect.restype = ctypes.c_void_p
+    lib.doso_robot_connect_with_tls.argtypes = [
+        ctypes.c_char_p,
+        ctypes.c_char_p,
+        ctypes.c_uint32,
+        ctypes.c_char_p,
+    ]
+    lib.doso_robot_connect_with_tls.restype = ctypes.c_void_p
+    lib.doso_robot_reconnect.argtypes = [ctypes.c_void_p]
+    lib.doso_robot_reconnect.restype = ctypes.c_int32
     lib.doso_robot_free.argtypes = [ctypes.c_void_p]
     lib.doso_robot_free.restype = None
     lib.doso_robot_ping.argtypes = [ctypes.c_void_p]
@@ -1201,13 +1211,31 @@ class RobotClient:
 
     @classmethod
     def connect(
-        cls, endpoint: str, api_key: Optional[str] = None, timeout_ms: int = 10000
+        cls,
+        endpoint: str,
+        api_key: Optional[str] = None,
+        timeout_ms: int = 10000,
+        *,
+        tls_ca_pem: Optional[str] = None,
     ) -> "RobotClient":
         key_bytes = api_key.encode("utf-8") if api_key else None
-        handle = _lib().doso_robot_connect(endpoint.encode("utf-8"), key_bytes, timeout_ms)
+        if tls_ca_pem:
+            handle = _lib().doso_robot_connect_with_tls(
+                endpoint.encode("utf-8"),
+                key_bytes,
+                timeout_ms,
+                tls_ca_pem.encode("utf-8"),
+            )
+        else:
+            handle = _lib().doso_robot_connect(
+                endpoint.encode("utf-8"), key_bytes, timeout_ms
+            )
         if not handle:
             raise DosoError(_last_error())
         return cls(handle)
+
+    def reconnect(self) -> None:
+        _check(_lib().doso_robot_reconnect(self._handle))
 
     def close(self) -> None:
         if self._handle is not None:

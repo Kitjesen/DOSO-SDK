@@ -37,8 +37,7 @@ impl Navigation<'_> {
         reason: &str,
         request_id: Option<&str>,
     ) -> Result<CommandReceipt> {
-        let request = self.control_request(task_id, reason, request_id)?;
-        let id = request.command.as_ref().unwrap().request_id.clone();
+        let (request, id) = self.control_request(task_id, reason, request_id)?;
         let receipt = DosoClient::receipt(
             rpc::navigation_client::NavigationClient::new(self.0.channel.clone())
                 .pause(self.0.request(request))
@@ -55,8 +54,7 @@ impl Navigation<'_> {
         reason: &str,
         request_id: Option<&str>,
     ) -> Result<CommandReceipt> {
-        let request = self.control_request(task_id, reason, request_id)?;
-        let id = request.command.as_ref().unwrap().request_id.clone();
+        let (request, id) = self.control_request(task_id, reason, request_id)?;
         let receipt = DosoClient::receipt(
             rpc::navigation_client::NavigationClient::new(self.0.channel.clone())
                 .resume(self.0.request(request))
@@ -71,18 +69,22 @@ impl Navigation<'_> {
         task_id: &str,
         reason: &str,
         request_id: Option<&str>,
-    ) -> Result<rpc::TaskControl> {
+    ) -> Result<(rpc::TaskControl, String)> {
         text(task_id, "task_id")?;
         text(reason, "reason")?;
         let command = self.0.command(request_id)?;
         if command.request_id == task_id {
             return Err(Error::invalid("request_id must differ from task_id"));
         }
-        Ok(rpc::TaskControl {
-            command: Some(command),
-            task_id: task_id.into(),
-            reason: reason.into(),
-        })
+        let id = command.request_id.clone();
+        Ok((
+            rpc::TaskControl {
+                command: Some(command),
+                task_id: task_id.into(),
+                reason: reason.into(),
+            },
+            id,
+        ))
     }
 }
 
