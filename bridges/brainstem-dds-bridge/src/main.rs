@@ -1,11 +1,16 @@
+use std::collections::HashSet;
 use std::time::Duration;
 
 use anyhow::Result;
 use clap::{ArgAction, Parser};
 
-use brainstem_dds_bridge::{serve_base_gateway, AskMeVoiceConfig, BaseGatewayConfig};
+use brainstem_dds_bridge::{
+    serve_base_gateway, spawn_zenoh_base_gateway, AskMeVoiceConfig, BaseGatewayConfig,
+    BaseGatewayService,
+};
 #[cfg(has_cyclonedds)]
 use brainstem_dds_bridge::{BridgeConfig, BridgeRuntime};
+use doso_zenoh::ZenohServerConfig;
 
 #[derive(Debug, Parser)]
 #[command(name = "brainstem-dds-bridge")]
@@ -26,6 +31,14 @@ struct Args {
         default_value = "0.0.0.0:5052"
     )]
     gateway_listen: String,
+
+    /// Native pure-Rust Zenoh listen endpoint(s) (comma-separated, e.g. `tcp/0.0.0.0:7447`, or `off`).
+    #[arg(long, env = "DOSO_ZENOH_LISTEN", default_value = "tcp/0.0.0.0:7447")]
+    zenoh_listen: String,
+
+    /// Canonical Zenoh keyspace prefix (default `doso/default`).
+    #[arg(long, env = "DOSO_ZENOH_PREFIX", default_value = "doso/default")]
+    zenoh_prefix: String,
 
     #[arg(
         long,
@@ -127,15 +140,20 @@ async fn main() -> Result<()> {
 
     let args = Args::parse();
     let gw_enabled = gateway_enabled(&args.gateway_listen);
-    if !gw_enabled && !args.enable_dds {
-        anyhow::bail!("at least one of --gateway-listen or --enable-dds must be active");
+    let zenoh_enabled = gateway_enabled(&args.zenoh_listen);
+    if !gw_enabled && !zenoh_enabled && !args.enable_dds {
+        anyhow::bail!(
+            "at least one of --zenoh-listen, --gateway-listen, or --enable-dds must be active"
+        );
     }
 
     let (gw_stop_tx, gw_stop_rx) = tokio::sync::oneshot::channel();
+    let (zenoh_stop_tx, zenoh_stop_rx) = tokio::sync::oneshot::channel();
     let (dds_stop_tx, dds_stop_rx) = tokio::sync::oneshot::channel();
     tokio::spawn(async move {
         let _ = tokio::signal::ctrl_c().await;
         let _ = gw_stop_tx.send(());
+        let _ = zenoh_stop_tx.send(());
         let _ = dds_stop_tx.send(());
     });
 
@@ -143,7 +161,7 @@ async fn main() -> Result<()> {
 
     let shm_poll_period = Duration::from_secs_f64(1.0 / args.shm_poll_hz.clamp(20.0, 1000.0));
 
-    if gw_enabled {
+    let shared_gw_cfg = if gw_enabled || zenoh_enabled {
         let askme_voice = args
             .askme_endpoint
             .as_deref()
@@ -162,7 +180,7 @@ async fn main() -> Result<()> {
                     .unwrap_or_else(|| "xiaosuan-1".to_owned()),
                 timeout: Duration::from_secs(30),
             });
-        let gw_cfg = BaseGatewayConfig {
+        Some(BaseGatewayConfig {
             brainstem_endpoint: args.brainstem_endpoint.clone(),
             brainstem_client_id: args.client_id.clone(),
             listen_addr: args.gateway_listen.clone(),
@@ -177,13 +195,46 @@ async fn main() -> Result<()> {
             shm_cmd_name: args.shm_cmd_name.clone(),
             shm_poll_period,
             askme_voice,
+        })
+    } else {
+        None
+    };
+
+    if zenoh_enabled {
+        let gw_cfg = shared_gw_cfg.clone().expect("gateway config initialized");
+        let service = BaseGatewayService::new(gw_cfg);
+        let listen: Vec<String> = args
+            .zenoh_listen
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let zenoh_cfg = ZenohServerConfig {
+            listen: listen.clone(),
+            prefix: args.zenoh_prefix.clone(),
+            scouting_multicast: true,
+            shm_enabled: true,
+            api_key: args.api_key.clone(),
         };
+        tracing::info!(
+            listen = ?listen,
+            prefix = %zenoh_cfg.prefix,
+            "starting Board-A doso.v1 native Zenoh Gateway"
+        );
+        let zh =
+            spawn_zenoh_base_gateway(service, zenoh_cfg, HashSet::new(), zenoh_stop_rx).await?;
+        handles.push(zh.task);
+    }
+
+    if gw_enabled {
+        let gw_cfg = shared_gw_cfg.expect("gateway config initialized");
         tracing::info!(
             listen = %gw_cfg.listen_addr,
             brainstem = %gw_cfg.brainstem_endpoint,
             shm_enabled = gw_cfg.shm_enabled,
             voice_enabled = gw_cfg.askme_voice.is_some(),
-            "starting Board-A doso.v1 Base Gateway"
+            "starting Board-A doso.v1 legacy gRPC Base Gateway"
         );
         handles.push(tokio::spawn(serve_base_gateway(gw_cfg, gw_stop_rx)));
     }

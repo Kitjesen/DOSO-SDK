@@ -138,6 +138,52 @@ int main() {
 
   assert(writes_fn(mock) >= 8);
   stop_fn(mock);
-  std::cout << "C++17 RobotClient smoke test passed: " << endpoint << '\n';
+  std::cout << "C++17 RobotClient gRPC smoke test passed: " << endpoint << '\n';
+
+  // Also verify native pure-Rust Zenoh transport (`zenoh://127.0.0.1:<port>`) end-to-end.
+  auto start_zenoh_fn = api.optional_symbol<decltype(&doso_test_mock_zenoh_server_start)>(
+      "doso_test_mock_zenoh_server_start");
+  assert(start_zenoh_fn != nullptr);
+  char z_endpoint[128]{};
+  DosoMockServer* z_mock = start_zenoh_fn(z_endpoint, sizeof(z_endpoint));
+  assert(z_mock != nullptr);
+  assert(std::strncmp(z_endpoint, "zenoh://", 8) == 0);
+
+  auto z_robot = doso::RobotClient::connect(z_endpoint, "", 5000);
+  z_robot.ping();
+  z_robot.reconnect();
+  z_robot.ping();
+  assert(z_robot.sport().set_speed_mode(doso::SpeedMode::High) == doso::SpeedMode::High);
+  const auto z_bh = z_robot.sport().set_body_height(0.36);
+  assert(z_bh.supported && std::abs(z_bh.target_height_m - 0.36) < 1e-6);
+  {
+    auto obs = z_robot.observations().start_telemetry(true, true, 500);
+    doso::ImuSnapshot imu{};
+    doso::JointsSnapshot joints{};
+    for (int i = 0; i < 80; ++i) {
+      imu = obs.latest_imu();
+      joints = obs.latest_joints();
+      if (imu.available && joints.complete) break;
+      std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    }
+    assert(imu.available && joints.complete);
+  }
+  {
+    auto teleop = z_robot.sport().take_control();
+    teleop.send_velocity(0.4, 0.0, 0.2, true);
+    teleop.release();
+  }
+  {
+    auto ll = z_robot.low_level();
+    std::array<doso::JointCmd, 16> cmds{};
+    for (size_t i = 0; i < 16; ++i) {
+      cmds[i] = doso::JointCmd::Damping(1.5);
+    }
+    ll.publish_joints(cmds);
+    ll.enable();
+    ll.close();
+  }
+  stop_fn(z_mock);
+  std::cout << "C++17 RobotClient Zenoh smoke test passed: " << z_endpoint << '\n';
   return 0;
 }

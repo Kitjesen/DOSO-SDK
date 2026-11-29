@@ -46,6 +46,8 @@ use tonic::{Request, Response, Status};
 
 #[path = "grpc/tls.rs"]
 mod tls;
+#[path = "grpc/zenoh_parity.rs"]
+mod zenoh_parity;
 
 #[derive(Clone, Default)]
 struct Service {

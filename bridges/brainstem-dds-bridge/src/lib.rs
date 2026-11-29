@@ -5,7 +5,8 @@ pub mod freshness;
 pub mod voice_proxy;
 
 pub use base_gateway::{
-    serve_base_gateway, spawn_base_gateway_on_listener, BaseGatewayConfig, BaseGatewayService,
+    base_gateway_routes, serve_base_gateway, spawn_base_gateway_on_listener,
+    spawn_zenoh_base_gateway, BaseGatewayConfig, BaseGatewayService,
 };
 pub use bridge::{BridgeConfig, BridgeRuntime};
 pub use dds_bus::{

@@ -36,8 +36,9 @@ jobs:
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo clippy -p doso-sdk-ffi --all-targets --features test-mock --locked -- -D warnings
 
-      - name: Test Rust SDK and examples
+      - name: Test Rust SDK, Zenoh transport, and examples
         run: |
+          cargo test -p doso-zenoh --locked
           cargo test -p doso-sdk --locked
           cargo test -p doso-sdk --examples --locked
 

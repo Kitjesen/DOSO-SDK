@@ -10,15 +10,17 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 default = []
-test-mock = ["dep:tonic", "dep:tokio-stream"]
+test-mock = ["dep:doso-zenoh", "dep:tonic", "dep:tokio-stream"]
 
 [dependencies]
 doso-sdk = { path = "../../doso-sdk" }
+doso-zenoh = { path = "../../bridges/doso-zenoh", optional = true }
 prost-types = "0.14"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 tonic = { version = "0.14", optional = true }
 tokio-stream = { version = "0.1", features = ["net"], optional = true }
 
 [dev-dependencies]
+doso-zenoh = { path = "../../bridges/doso-zenoh" }
 tonic = "0.14"
 tokio-stream = { version = "0.1", features = ["net"] }

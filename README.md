@@ -10,10 +10,10 @@
 
 | 路径 | 职责说明 |
 | :--- | :--- |
-| [`doso-sdk/`](doso-sdk/) | Rust `doso-sdk` 核心客户端库（`RobotClient`、七大公开领域与 `brainstem.api.v1` 适配） |
+| [`doso-sdk/`](doso-sdk/) | Rust `doso-sdk` 核心客户端库（`RobotClient`、八大公开领域、纯 Rust Zenoh + gRPC 双栈传输与 `brainstem.api.v1` 适配） |
 | [`proto/`](proto/) | 统一 Protobuf 协议定义：公开协议 `proto/doso/` 与底层协议 `proto/brainstem/` |
 | [`bindings/`](bindings/) | 多语言绑定：`ffi/`（C ABI）、`python/`、`cpp/`、`android/`（JNI）、`brainstem-cpp/`（独立 C++ gRPC 客户端） |
-| [`bridges/`](bridges/) | 板端桥接组件：`brainstem-dds-bridge`（`:5052` Base Gateway / DDS）与 `doso-shm-ipc`（无锁共享内存 IPC） |
+| [`bridges/`](bridges/) | 传输与桥接组件：`doso-zenoh`（纯 Rust Zenoh 通信层与 200Hz Express/SHM 广播）、`brainstem-dds-bridge`（`:7447` Zenoh / `:5052` gRPC Gateway & DDS）、`doso-shm-ipc`（无锁共享内存 IPC） |
 | [`rl/`](rl/) | `doso-rl-runner`：面向 `RobotClient::low_level()` / SHM 的外部 ONNX 强化学习策略运行器 |
 | [`scripts/`](scripts/) | 协议代码生成脚本（`generate_grpc.py` 及单测） |
 | [`docs/`](docs/) | 架构设计、API 手册、使用教程与 OTA 文档 |
@@ -29,8 +29,8 @@
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 
-# 运行 Rust SDK、桥接与 RL Runner 测试
-cargo test -p doso-sdk
+# 运行 Rust SDK、Zenoh 传输层、桥接与 RL Runner 测试
+cargo test -p doso-zenoh -p doso-sdk
 cargo test -p doso-shm-ipc -p doso-sdk-android
 cargo test -p brainstem-dds-bridge -p doso-rl-runner -- --test-threads=1
 ```
@@ -67,6 +67,7 @@ python -m unittest scripts/test_generate_grpc.py
 
 ## 文档导航
 
+- [Zenoh 协议与 Keyspace 规范](docs/zenoh-protocol.md)
 - [使用说明](docs/usage.md)
 - [架构总览](docs/architecture.md)
 - [协议消息目录](docs/message-catalog.md)

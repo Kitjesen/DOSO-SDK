@@ -220,8 +220,9 @@ int32_t doso_voice_update_prompt(const DosoRobot* robot, const char* system_prom
 int32_t doso_voice_chat_json(const DosoRobot* robot, const char* text, const char* thread_id,
                              uint8_t speak_reply, char* buf, size_t cap);
 
-/* Optional test mock server (available when built with `test-mock` feature). */
+/* Optional test mock servers (available when built with `test-mock` feature). */
 DosoMockServer* doso_test_mock_server_start(char* endpoint_buf, size_t endpoint_cap);
+DosoMockServer* doso_test_mock_zenoh_server_start(char* endpoint_buf, size_t endpoint_cap);
 uint64_t doso_test_mock_server_writes(const DosoMockServer* server);
 void doso_test_mock_server_stop(DosoMockServer* server);
 

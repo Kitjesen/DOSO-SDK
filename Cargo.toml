@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "doso-sdk",
     "bridges/doso-shm-ipc",
+    "bridges/doso-zenoh",
     "bridges/brainstem-dds-bridge",
     "rl/doso-rl-runner",
     "bindings/ffi",

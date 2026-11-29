@@ -165,14 +165,11 @@ impl BaseGatewayService {
     }
 }
 
-pub async fn spawn_base_gateway_on_listener(
-    service: BaseGatewayService,
-    listener: TcpListener,
-    shutdown: oneshot::Receiver<()>,
-) -> Result<(SocketAddr, tokio::task::JoinHandle<Result<()>>)> {
-    let local_addr = listener.local_addr()?;
-    let router = tonic::transport::Server::builder()
-        .tcp_nodelay(true)
+/// Build the complete 8-domain `doso.v1.*` `tonic::service::Routes` for in-process mounting
+/// over either native Zenoh (`spawn_zenoh_base_gateway`) or legacy HTTP/2 gRPC.
+pub fn base_gateway_routes(service: BaseGatewayService) -> tonic::service::Routes {
+    let mut builder = tonic::service::Routes::builder();
+    builder
         .add_service(doso::system_server::SystemServer::new(service.clone()))
         .add_service(doso::motion_server::MotionServer::new(service.clone()))
         .add_service(doso::observations_server::ObservationsServer::new(
@@ -187,6 +184,32 @@ pub async fn spawn_base_gateway_on_listener(
         ))
         .add_service(doso::tasks_server::TasksServer::new(service.clone()))
         .add_service(doso::voice_server::VoiceServer::new(service));
+    builder.routes()
+}
+
+/// Mount all 8 `doso.v1.*` domains of [`BaseGatewayService`] directly on a pure-Rust Zenoh server.
+pub async fn spawn_zenoh_base_gateway(
+    service: BaseGatewayService,
+    mut zenoh_cfg: doso_zenoh::ZenohServerConfig,
+    direct_broadcast_topics: std::collections::HashSet<&'static str>,
+    shutdown: oneshot::Receiver<()>,
+) -> Result<doso_zenoh::ZenohServerHandle> {
+    if zenoh_cfg.api_key.is_none() {
+        zenoh_cfg.api_key = service.config.api_key.clone();
+    }
+    let routes = base_gateway_routes(service);
+    doso_zenoh::spawn_zenoh_server(zenoh_cfg, routes, direct_broadcast_topics, shutdown).await
+}
+
+pub async fn spawn_base_gateway_on_listener(
+    service: BaseGatewayService,
+    listener: TcpListener,
+    shutdown: oneshot::Receiver<()>,
+) -> Result<(SocketAddr, tokio::task::JoinHandle<Result<()>>)> {
+    let local_addr = listener.local_addr()?;
+    let router = tonic::transport::Server::builder()
+        .tcp_nodelay(true)
+        .add_routes(base_gateway_routes(service));
 
     let handle = tokio::spawn(async move {
         router
@@ -3745,6 +3768,99 @@ mod tests {
 
         let _ = gw_stop.send(());
         gw_task.await.unwrap().unwrap();
+        let _ = mb_stop.send(());
+        mb_task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn zenoh_base_gateway_serves_motion_speed_height_teleop_and_telemetry() {
+        let (mb_url, mb_svc, mb_stop, mb_task) = spawn_mock_brainstem().await;
+        let port = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().port()
+        };
+        let (gw_stop, gw_rx) = oneshot::channel();
+        let gw_cfg = BaseGatewayConfig {
+            brainstem_endpoint: mb_url,
+            robot_id: Some("THUNDER-ZENOH-GW".into()),
+            ..BaseGatewayConfig::default()
+        };
+        let zenoh_cfg = doso_zenoh::ZenohServerConfig {
+            listen: vec![format!("tcp/127.0.0.1:{port}")],
+            prefix: "doso/gw_test".to_owned(),
+            scouting_multicast: false,
+            shm_enabled: true,
+            api_key: None,
+        };
+        let zh = spawn_zenoh_base_gateway(
+            BaseGatewayService::new(gw_cfg),
+            zenoh_cfg,
+            std::collections::HashSet::new(),
+            gw_rx,
+        )
+        .await
+        .unwrap();
+
+        let robot = RobotClient::connect(format!("zenoh://127.0.0.1:{port}/gw_test"))
+            .await
+            .unwrap();
+        assert!(robot.is_zenoh());
+        assert_eq!(robot.zenoh_prefix(), Some("doso/gw_test"));
+        assert_eq!(
+            robot.system().info().robot_id.as_deref(),
+            Some("THUNDER-ZENOH-GW")
+        );
+        assert_eq!(robot.system().ping().await.unwrap().status, "ok");
+
+        // Sport + SpeedMode + BodyHeight over Zenoh
+        robot.sport().stand_up(None).await.unwrap();
+        assert_eq!(
+            robot
+                .sport()
+                .set_speed_mode(doso::SpeedMode::High, None)
+                .await
+                .unwrap(),
+            doso::SpeedMode::High
+        );
+        let bh = robot.sport().set_body_height(0.34, None).await.unwrap();
+        assert!((bh.target_height_m - 0.34).abs() < 1e-6);
+
+        // Teleop over Zenoh
+        let mut teleop = robot.motion().claim_control(None).await.unwrap();
+        let reply = teleop
+            .send_velocity(
+                doso::TeleopVelocity {
+                    vx_m_s: 0.4,
+                    vy_m_s: 0.0,
+                    yaw_rad_s: 0.1,
+                    deadman: true,
+                    manual_mode: false,
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(reply.accepted);
+        assert!(teleop.release_control(None).await.unwrap().accepted);
+
+        // IMU stream over Zenoh
+        let mut imu = robot.observations().watch_imu().await.unwrap();
+        let sample = tokio::time::timeout(Duration::from_secs(2), imu.message())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert!(sample.orientation_world_to_body.is_some());
+        drop(imu);
+
+        assert!(mb_svc
+            .calls
+            .lock()
+            .unwrap()
+            .contains(&"stand_up".to_string()));
+
+        let _ = gw_stop.send(());
+        let _ = zh.task.await;
         let _ = mb_stop.send(());
         mb_task.await.unwrap();
     }

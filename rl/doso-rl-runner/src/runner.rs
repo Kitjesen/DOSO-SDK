@@ -1660,4 +1660,66 @@ mod tests {
         let _ = srv_tx.send(());
         srv_handle.await.unwrap();
     }
+
+    #[tokio::test]
+    async fn closed_loop_rl_inference_runs_over_native_zenoh() {
+        let gw = MockDosoGateway::default();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+
+        let mut builder = tonic::service::Routes::builder();
+        builder
+            .add_service(rpc::system_server::SystemServer::new(gw.clone()))
+            .add_service(rpc::observations_server::ObservationsServer::new(
+                gw.clone(),
+            ))
+            .add_service(rpc::motion_server::MotionServer::new(gw.clone()));
+        let (srv_tx, srv_rx) = oneshot::channel();
+        let zh = doso_zenoh::spawn_zenoh_server(
+            doso_zenoh::ZenohServerConfig {
+                listen: vec![format!("tcp/127.0.0.1:{port}")],
+                prefix: doso_zenoh::DEFAULT_PREFIX.to_owned(),
+                scouting_multicast: false,
+                shm_enabled: true,
+                api_key: None,
+            },
+            builder.routes(),
+            std::collections::HashSet::new(),
+            srv_rx,
+        )
+        .await
+        .unwrap();
+
+        let robot = RobotClient::connect(format!("zenoh://127.0.0.1:{port}"))
+            .await
+            .unwrap();
+        assert!(robot.is_zenoh());
+        let deploy = DeployConfig {
+            step_dt: 0.01,
+            fix_stand_duration_s: 0.1,
+            ..DeployConfig::default()
+        };
+        let backend = Box::new(GainScheduleTestBackend::new(&deploy));
+        let cfg = RunnerConfig {
+            deploy,
+            target_cmd: [0.3, 0.0, 0.0],
+            max_steps: Some(15),
+            skip_fix_stand: false,
+            telemetry_wait_timeout: Duration::from_secs(3),
+            shm_enabled: false,
+            ..RunnerConfig::default()
+        };
+        let mut runner = RlRunner::new(cfg, backend).unwrap();
+        let (_stop_tx, stop_rx) = oneshot::channel();
+
+        let report = runner.run(&robot, stop_rx).await.unwrap();
+        assert!(!report.damp_triggered);
+        assert_eq!(report.fix_stand_steps + report.policy_steps, 15);
+        assert!(report.policy_steps >= 1);
+        assert!(!gw.frames.lock().unwrap().is_empty());
+
+        let _ = srv_tx.send(());
+        let _ = zh.task.await;
+    }
 }

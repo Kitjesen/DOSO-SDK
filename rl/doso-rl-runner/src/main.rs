@@ -13,7 +13,7 @@ use doso_rl_runner::{DeployConfig, OrtDynamicBackend, RlRunner, RunnerConfig};
     about = "Official DOSO Sim2Sim/Sim2Real ONNX RL policy runner over RobotClient::low_level()"
 )]
 struct Args {
-    #[arg(long, env = "DOSO_ENDPOINT", default_value = "http://127.0.0.1:5052")]
+    #[arg(long, env = "DOSO_ENDPOINT", default_value = "zenoh://127.0.0.1:7447")]
     endpoint: String,
 
     #[arg(long, env = "DOSO_DEPLOY_YAML")]

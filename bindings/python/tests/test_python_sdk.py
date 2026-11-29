@@ -156,6 +156,58 @@ class PythonSdkTest(unittest.TestCase):
         finally:
             lib.doso_test_mock_server_stop(mock)
 
+    def test_robot_native_zenoh_round_trip(self) -> None:
+        lib = _lib()
+        lib.doso_test_mock_zenoh_server_start.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
+        lib.doso_test_mock_zenoh_server_start.restype = ctypes.c_void_p
+        lib.doso_test_mock_server_writes.argtypes = [ctypes.c_void_p]
+        lib.doso_test_mock_server_writes.restype = ctypes.c_uint64
+        lib.doso_test_mock_server_stop.argtypes = [ctypes.c_void_p]
+        lib.doso_test_mock_server_stop.restype = None
+
+        buf = ctypes.create_string_buffer(128)
+        mock = lib.doso_test_mock_zenoh_server_start(buf, len(buf))
+        self.assertTrue(mock)
+        endpoint = buf.value.decode("utf-8")
+        self.assertTrue(endpoint.startswith("zenoh://127.0.0.1:"))
+
+        try:
+            with RobotClient.connect(endpoint, timeout_ms=5000) as robot:
+                robot.ping()
+                robot.reconnect()
+                robot.ping()
+                self.assertEqual(
+                    robot.sport().set_speed_mode(SpeedMode.HIGH), SpeedMode.HIGH
+                )
+                bh = robot.sport().set_body_height(0.36)
+                self.assertTrue(bh.supported)
+                self.assertAlmostEqual(bh.target_height_m, 0.36, places=5)
+
+                with robot.observations().telemetry(imu=True, joints=True) as obs:
+                    imu = obs.latest_imu()
+                    joints = obs.latest_joints()
+                    for _ in range(80):
+                        imu = obs.latest_imu()
+                        joints = obs.latest_joints()
+                        if imu.available and joints.complete:
+                            break
+                        time.sleep(0.015)
+                    self.assertTrue(imu.available and imu.fresh)
+                    self.assertTrue(joints.available and joints.complete)
+
+                with robot.sport().take_control() as teleop:
+                    teleop.send_velocity(0.4, 0.0, 0.2, deadman=True)
+
+                with robot.low_level() as ll:
+                    cmds = [JointCmd.damping(1.5) for _ in range(16)]
+                    ll.publish_joints(cmds)
+                    ll.enable()
+                    self.assertTrue(ll.state().active)
+
+                self.assertEqual(robot.voice().chat("你好").reply_text, "收到: 你好")
+        finally:
+            lib.doso_test_mock_server_stop(mock)
+
 
 if __name__ == "__main__":
     unittest.main()

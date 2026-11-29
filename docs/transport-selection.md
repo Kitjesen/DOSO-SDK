@@ -1,43 +1,34 @@
 # SDK 通信方案
 
-日期：2026-11-02。七域 Rust SDK 已采用 **gRPC + Protobuf**，客户端使用 **Tonic 0.14 + Prost 0.14 + Tokio**。当前实现见 [Rust SDK](usage.md)，验证记录见 [gRPC 推进记录](grpc-v1-progress.md)。
+更新：2026-11-29。八域 Rust SDK 与 `doso-brainstem` 已全面支持**纯 Rust Zenoh (`zenoh 1.10`) + Protobuf (`prost 0.14`)** 一等主通信栈（详细键空间、QoS 与 URI 规范见 [Zenoh 协议与 Keyspace 规范](zenoh-protocol.md)），同时保留 **gRPC / Tonic 0.14** 兼容层（`http://` / `https://`）供存量服务平滑过渡。
 
 ## 当前实施决定
 
-本地控制路径直接使用 Brainstem 原生 gRPC，不部署额外的 5052 Gateway：
+统一客户接入默认优先使用纯 Rust Zenoh（`:7447`，支持 TCP / UDP / QUIC / TLS / Multicast Peer / 同机透明 SHM）：
 
 ```text
-应用 → DOSO Rust SDK BrainstemClient → gRPC / Protobuf :13145 → Brainstem
+应用 (Rust/Python/C++/Android/RL) → RobotClient("zenoh://<ip>:7447")
+                                   → Zenoh (Protobuf ZBytes, Express/Drop/SHM)
+                                   → doso-brainstem (:7447 全 8 域 + 200Hz 直发遥测)
 ```
 
-`13145` 只由 Brainstem 持有，负责 CAN、IMU、关节、电机和运动仲裁。SDK 不打开硬件设备，也不创建第二个硬件 owner。云连接使用回环只读端口 `13146`，不能发送运动命令。
-
-七域高层合同仍保留为可选 LingTu 接入：
+过渡期保留原有 gRPC 兼容端口（可通过 `--gateway-listen off` 关闭）：
 
 ```text
-应用 → DOSO Rust SDK → gRPC / Protobuf :5052
-                       → LingTu gateway.rpc → 共享领域操作 → 现有 owner
+应用 → RobotClient("http://<ip>:5052") → gRPC / Protobuf :5052 → BaseGateway / LingTu
+本地诊断 / 云端回环 → :13145 / :13146 (doso-cloud-link 只读兼容)
+OTA & 策略热部署 → HTTP :5054 (/health, /v1/policies/*)
 ```
 
-协议统一维护于 [`proto/`](../proto/)。Rust 构建生成客户端与消息；`python scripts/generate_grpc.py --lingtu ../lingtu` 生成机器人端 Python bindings。七域共享连接，核心调用全部采用 async，导航任务状态采用 server streaming。
-
-`http://127.0.0.1:13145` 是当前 Rust `BrainstemClient` 使用的明文开发 HTTP/2 gRPC endpoint，消息使用 Protobuf。该客户端当前不接受 `https://`，所以 `13145` 只能在受控的本地网络使用，生产 mTLS 接入需要先补齐客户端 TLS 配置。`5052` 只在未来部署 LingTu Gateway 时启用，当前产品路径不依赖它。
-
-机器人端 handler 调用现有共享操作和 owner，没有通过旧 Gateway REST 代理七域业务。Web 的 HTTP :5050 继续调用相同操作；ProductControl 仍使用本机 HTTP :5051。原生 DDS、mapd socket 和 Brainstem gRPC 保留各自职责。
+协议统一维护于 [`proto/`](../proto/)。Rust 构建生成客户端与消息；`python scripts/generate_grpc.py --lingtu ../lingtu` 生成机器人端 Python bindings。八域共享连接，核心调用全部采用 async，高频 IMU / 16-DOF 关节在 Zenoh 模式下由 `doso-brainstem` 200Hz 线程直发至 `doso/{ns}/obs/{imu,joints}`，遥操作与 16-DOF MIT 外部控制采用低延迟双向实时通道。
 
 ## 选择依据
 
 | 方案 | 官方能力与本项目用途 |
-| --- | --- |
-| [Tonic / gRPC Rust](https://github.com/grpc/grpc-rust) | HTTP/2、异步 Rust、代码生成与流式 RPC；作为七域远程服务合同 |
-| [Prost](https://github.com/tokio-rs/prost) | Protobuf 消息生成；双方使用同一份字段定义 |
-| [Zenoh](https://github.com/eclipse-zenoh/zenoh) | 发布订阅、query/reply 与可选共享内存；当前没有需要增加这层部署的实测瓶颈 |
-| [CycloneDDS](https://github.com/eclipse-cyclonedds/cyclonedds) | 已有机内数据分发；继续支撑原生进程通信 |
+| :--- | :--- |
+| [Zenoh Rust (`zenoh 1.10`)](https://github.com/eclipse-zenoh/zenoh) | 纯 Rust 零 C 依赖；统一 Pub/Sub（200Hz Express/Drop 广播）、Queryable RPC、QUIC/UDP/TCP/TLS 多传输与同机透明零拷贝 SHM；原生对接 ROS 2 |
+| [Prost (`prost 0.14`)](https://github.com/tokio-rs/prost) | 复用全部 115 个 `doso.v1.*` Protobuf 契约，作为 Zenoh 原始二进制负载与 gRPC 共享同一份字段定义 |
+| [Tonic / gRPC Rust (`tonic 0.14`)](https://github.com/grpc/grpc-rust) | 保留 HTTP/2 gRPC 兼容层与服务端 `Routes` 抽象，确保零破坏性平滑迁移 |
+| [CycloneDDS](https://github.com/eclipse-cyclonedds/cyclonedds) | 可选机内桥接兼容；新接入推荐直接走 Zenoh 统一总线 |
 
-RPC 和流式模型见 [gRPC 官方概念说明](https://grpc.io/docs/what-is-grpc/core-concepts/)。当前选择已发布的 Tonic 0.14 系列，依赖版本由 Cargo 锁定。
-
-## 合同与下一步
-
-命令回执、位姿、任务、地图操作和产品操作已有明确的 Protobuf 字段。诊断状态保留 `google.protobuf.Struct`，便于承接现有字段；后续根据开发者实际使用需要逐步稳定诊断合同。
-
-协议迁移不补齐缺失的机器人能力。导航暂停/恢复和主要观测流已有接线；站起/坐下、连续遥操作与控制权交接仍需推进，再按真实环境验证。当前 listener 使用明文 gRPC，整机 API key 鉴权尚未实施；服务部署与现场验收独立推进。
+详细键空间设计、URI 格式与迁移步骤见 [Zenoh 协议与 Keyspace 规范](zenoh-protocol.md)。
