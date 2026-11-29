@@ -62,6 +62,7 @@ jobs:
         run: |
           cargo build -p doso-sdk-ffi --features test-mock --locked
           python -c "import os, pathlib, subprocess, sys; lib = (pathlib.Path('target/debug') / ('doso_sdk_ffi.dll' if sys.platform == 'win32' else 'libdoso_sdk_ffi.so')).resolve(); env = {**os.environ, 'DOSO_SDK_FFI_PATH': str(lib)}; subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-s', 'bindings/python/tests'], env=env, check=True)"
+          python -m pip install --quiet grpcio grpcio-tools
           python -m unittest scripts/test_generate_grpc.py
 
       - name: Test C++17 RobotClient header-only wrapper (Linux)
