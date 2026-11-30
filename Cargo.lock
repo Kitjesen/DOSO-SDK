@@ -299,7 +299,7 @@ dependencies = [
 
 [[package]]
 name = "brainstem-dds-bridge"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "cc",
@@ -712,7 +712,7 @@ dependencies = [
 
 [[package]]
 name = "doso-rl-runner"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -732,7 +732,7 @@ dependencies = [
 
 [[package]]
 name = "doso-sdk"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "doso-zenoh",
  "getrandom 0.3.4",
@@ -749,7 +749,7 @@ dependencies = [
 
 [[package]]
 name = "doso-sdk-android"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "doso-sdk",
  "jni 0.21.1",
@@ -758,7 +758,7 @@ dependencies = [
 
 [[package]]
 name = "doso-sdk-ffi"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "doso-sdk",
  "doso-zenoh",
@@ -770,14 +770,14 @@ dependencies = [
 
 [[package]]
 name = "doso-shm-ipc"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
 ]
 
 [[package]]
 name = "doso-zenoh"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "bytes",

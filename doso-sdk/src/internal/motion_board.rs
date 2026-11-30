@@ -5,15 +5,68 @@
 //! public seven-domain `doso.v1` Gateway contract.
 
 use crate::{Error, ErrorKind, Result};
-use std::{error::Error as _, future::Future, time::Duration};
+use std::{
+    error::Error as _,
+    future::Future,
+    pin::Pin,
+    task::{Context, Poll},
+    time::Duration,
+};
 use tonic::{
     transport::{Channel, Endpoint},
     Request, Response,
 };
+use tower_service::Service;
 
 pub use tonic::transport::{Certificate, ClientTlsConfig, Identity};
 
 pub const DEFAULT_ENDPOINT: &str = "http://127.0.0.1:13145";
+
+type MotionBoardTransportError = Box<dyn std::error::Error + Send + Sync + 'static>;
+
+#[derive(Clone)]
+enum MotionBoardTransport {
+    Grpc(Channel),
+    #[cfg(feature = "server")]
+    InProcess(tonic::service::Routes),
+}
+
+impl Service<http::Request<tonic::body::Body>> for MotionBoardTransport {
+    type Response = http::Response<tonic::body::Body>;
+    type Error = MotionBoardTransportError;
+    type Future =
+        Pin<Box<dyn Future<Output = std::result::Result<Self::Response, Self::Error>> + Send>>;
+
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<std::result::Result<(), Self::Error>> {
+        match self {
+            Self::Grpc(ch) => ch
+                .poll_ready(cx)
+                .map_err(|e| Box::new(e) as MotionBoardTransportError),
+            #[cfg(feature = "server")]
+            Self::InProcess(routes) => <tonic::service::Routes as Service<
+                http::Request<tonic::body::Body>,
+            >>::poll_ready(routes, cx)
+            .map_err(|e| match e {}),
+        }
+    }
+
+    fn call(&mut self, req: http::Request<tonic::body::Body>) -> Self::Future {
+        match self {
+            Self::Grpc(ch) => {
+                let fut = ch.call(req);
+                Box::pin(async move {
+                    fut.await
+                        .map_err(|e| Box::new(e) as MotionBoardTransportError)
+                })
+            }
+            #[cfg(feature = "server")]
+            Self::InProcess(routes) => {
+                let fut = routes.call(req);
+                Box::pin(async move { fut.await.map_err(|e| match e {}) })
+            }
+        }
+    }
+}
 
 pub mod rpc {
     tonic::include_proto!("brainstem.api.v1");
@@ -52,8 +105,8 @@ impl MotionBoardConfig {
 /// robot. This client never opens CAN or serial devices; Brainstem remains the
 /// sole hardware owner.
 pub struct MotionBoardClient {
-    channel: Channel,
-    endpoint: Endpoint,
+    channel: MotionBoardTransport,
+    endpoint: Option<Endpoint>,
     timeout: Duration,
 }
 
@@ -63,19 +116,58 @@ pub struct MotionBoardClient {
 /// separate gRPC service. It uses the same channel and endpoint as
 /// [`MotionBoardClient`]; it does not create another hardware owner.
 pub struct MotionBoardExternalClient {
-    channel: Channel,
+    channel: MotionBoardTransport,
     timeout: Duration,
 }
 
 /// Client for Brainstem's explicit fall-recovery service (`brainstem.api.v1.RobotRecovery`).
 pub struct MotionBoardRecoveryClient {
-    channel: Channel,
+    channel: MotionBoardTransport,
     timeout: Duration,
 }
 
 impl MotionBoardClient {
     pub async fn connect(endpoint: impl Into<String>) -> Result<Self> {
         Self::with_config(MotionBoardConfig::new(endpoint)).await
+    }
+
+    /// Create a zero-loopback in-process [`MotionBoardClient`] dispatching directly to
+    /// `tonic::service::Routes` hosting `brainstem.api.v1` services (no TCP socket or HTTP/2 hop).
+    #[cfg(feature = "server")]
+    pub fn from_in_process_routes(routes: tonic::service::Routes) -> Self {
+        Self {
+            channel: MotionBoardTransport::InProcess(routes.prepare()),
+            endpoint: None,
+            timeout: Duration::from_secs(10),
+        }
+    }
+
+    /// Create an in-process [`MotionBoardClient`] with a custom per-call timeout.
+    #[cfg(feature = "server")]
+    pub fn from_in_process_routes_with_timeout(
+        routes: tonic::service::Routes,
+        timeout: Duration,
+    ) -> Result<Self> {
+        if timeout.is_zero() {
+            return Err(Error::invalid("timeout must be positive"));
+        }
+        Ok(Self {
+            channel: MotionBoardTransport::InProcess(routes.prepare()),
+            endpoint: None,
+            timeout,
+        })
+    }
+
+    /// Returns `true` when this client dispatches directly in-process without a loopback socket.
+    pub fn is_in_process(&self) -> bool {
+        #[cfg(feature = "server")]
+        {
+            matches!(self.channel, MotionBoardTransport::InProcess(_))
+        }
+        #[cfg(not(feature = "server"))]
+        {
+            false
+        }
     }
 
     pub async fn with_config(config: MotionBoardConfig) -> Result<Self> {
@@ -113,15 +205,17 @@ impl MotionBoardClient {
         }
         let channel = connect_channel(&endpoint).await?;
         Ok(Self {
-            channel,
-            endpoint,
+            channel: MotionBoardTransport::Grpc(channel),
+            endpoint: Some(endpoint),
             timeout: config.timeout,
         })
     }
 
     /// Reconnect the transport without replaying commands or subscriptions.
     pub async fn reconnect(&mut self) -> Result<()> {
-        self.channel = connect_channel(&self.endpoint).await?;
+        if let Some(endpoint) = &self.endpoint {
+            self.channel = MotionBoardTransport::Grpc(connect_channel(endpoint).await?);
+        }
         Ok(())
     }
 
@@ -679,8 +773,8 @@ mod tests {
     async fn observation_open_timeout_is_local() {
         let endpoint = Endpoint::from_static(DEFAULT_ENDPOINT);
         let client = MotionBoardClient {
-            channel: endpoint.connect_lazy(),
-            endpoint,
+            channel: MotionBoardTransport::Grpc(endpoint.connect_lazy()),
+            endpoint: Some(endpoint),
             timeout: Duration::from_millis(10),
         };
         let error = client
@@ -712,8 +806,8 @@ mod tests {
     async fn rejects_empty_gesture_name_before_connecting() {
         let endpoint = Endpoint::from_static(DEFAULT_ENDPOINT);
         let client = MotionBoardClient {
-            channel: endpoint.connect_lazy(),
-            endpoint,
+            channel: MotionBoardTransport::Grpc(endpoint.connect_lazy()),
+            endpoint: Some(endpoint),
             timeout: Duration::from_millis(50),
         };
         for name in ["", "   "] {
@@ -1458,5 +1552,96 @@ mod server_tests {
 
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn in_process_routes_dispatch_unary_and_bidi_without_tcp_loopback() {
+        let control = std::sync::Arc::new(MockRobotControl {
+            played: std::sync::Mutex::new(Vec::new()),
+            damped: std::sync::Mutex::new(0),
+            speed_mode: std::sync::Mutex::new(rpc::SpeedMode::Normal as i32),
+        });
+        let external = std::sync::Arc::new(MockRobotExternalControl {
+            state: std::sync::Arc::new(std::sync::Mutex::new(ExternalMockState {
+                selected: false,
+                active: false,
+                motor_output_enabled: false,
+                last_sequence: 0,
+                heartbeat_count: 0,
+                reason: "builtin".into(),
+            })),
+        });
+
+        let mut builder = tonic::service::Routes::builder();
+        builder
+            .add_service(rpc::robot_control_server::RobotControlServer::from_arc(
+                control.clone(),
+            ))
+            .add_service(
+                rpc::robot_external_control_server::RobotExternalControlServer::from_arc(
+                    external.clone(),
+                ),
+            );
+
+        let mut client = MotionBoardClient::from_in_process_routes(builder.routes());
+        assert!(client.is_in_process());
+        client.reconnect().await.unwrap();
+
+        // Unary calls without any TcpListener
+        client.play_gesture("bow").await.unwrap();
+        client.damp().await.unwrap();
+        client.set_speed_mode(rpc::SpeedMode::High).await.unwrap();
+        assert_eq!(client.speed_mode().await.unwrap(), rpc::SpeedMode::High);
+        assert_eq!(*control.played.lock().unwrap(), vec!["bow".to_string()]);
+        assert_eq!(*control.damped.lock().unwrap(), 1);
+
+        // Bidirectional external control stream directly in-process
+        let ext = client.external();
+        let entered = ext.enter("inproc-rl", "req-inproc-1").await.unwrap();
+        let token = entered.session_token;
+        assert_eq!(token, "tok-ext-1");
+
+        let (frame_tx, frame_rx) = tokio::sync::mpsc::channel(4);
+        frame_tx
+            .send(rpc::ExternalFrame {
+                session_token: token.clone(),
+                sequence: 0,
+                targets: Vec::new(),
+                input_window: 0,
+            })
+            .await
+            .unwrap();
+        let mut status_stream = ext
+            .control(tokio_stream::wrappers::ReceiverStream::new(frame_rx))
+            .await
+            .unwrap();
+        let win_status = status_stream.message().await.unwrap().unwrap();
+        assert_eq!(win_status.input_window, 7);
+
+        let targets = vec![
+            rpc::ExternalJointCommand {
+                q: 0.25,
+                dq: 0.0,
+                kp: 45.0,
+                kd: 2.0,
+                tau: 0.0,
+            };
+            16
+        ];
+        frame_tx
+            .send(rpc::ExternalFrame {
+                session_token: token.clone(),
+                sequence: 42,
+                targets,
+                input_window: win_status.input_window,
+            })
+            .await
+            .unwrap();
+        let ack = status_stream.message().await.unwrap().unwrap();
+        assert_eq!(ack.last_sequence, 42);
+        drop(frame_tx);
+
+        let exited = ext.exit(&token).await.unwrap();
+        assert!(!exited.selected);
     }
 }

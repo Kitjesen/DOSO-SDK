@@ -67,6 +67,7 @@ impl Default for BaseGatewayConfig {
 pub struct BaseGatewayService {
     config: Arc<BaseGatewayConfig>,
     brainstem: Arc<Mutex<Option<Arc<MotionBoardClient>>>>,
+    in_process_brainstem: Option<Arc<MotionBoardClient>>,
     shm_cmd_writer: Arc<std::sync::Mutex<Option<ExternalCmdWriter>>>,
 }
 
@@ -75,6 +76,23 @@ impl BaseGatewayService {
         Self {
             config: Arc::new(config),
             brainstem: Arc::new(Mutex::new(None)),
+            in_process_brainstem: None,
+            shm_cmd_writer: Arc::new(std::sync::Mutex::new(None)),
+        }
+    }
+
+    /// Construct a [`BaseGatewayService`] backed directly by in-process `brainstem.api.v1`
+    /// `tonic::service::Routes`, eliminating the `127.0.0.1:13145` loopback TCP / HTTP/2 hop
+    /// in single-process `doso-brainstem` deployments.
+    pub fn with_in_process_brainstem(
+        config: BaseGatewayConfig,
+        routes: tonic::service::Routes,
+    ) -> Self {
+        let client = Arc::new(MotionBoardClient::from_in_process_routes(routes));
+        Self {
+            config: Arc::new(config),
+            brainstem: Arc::new(Mutex::new(Some(client.clone()))),
+            in_process_brainstem: Some(client),
             shm_cmd_writer: Arc::new(std::sync::Mutex::new(None)),
         }
     }
@@ -126,6 +144,9 @@ impl BaseGatewayService {
     }
 
     async fn client(&self) -> std::result::Result<Arc<MotionBoardClient>, Status> {
+        if let Some(in_proc) = &self.in_process_brainstem {
+            return Ok(in_proc.clone());
+        }
         let mut guard = self.brainstem.lock().await;
         if let Some(existing) = &*guard {
             return Ok(existing.clone());
@@ -140,6 +161,9 @@ impl BaseGatewayService {
     }
 
     async fn drop_cached_client_if_transport(&self, err: &doso_sdk::Error) {
+        if self.in_process_brainstem.is_some() {
+            return;
+        }
         if err.kind == doso_sdk::ErrorKind::Transport {
             let mut guard = self.brainstem.lock().await;
             *guard = None;
@@ -3864,5 +3888,94 @@ mod tests {
         let _ = zh.task.await;
         let _ = mb_stop.send(());
         mb_task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn zenoh_base_gateway_with_in_process_brainstem_eliminates_loopback_hop() {
+        let mb_svc = Arc::new(MockBrainstem::default());
+        let mut builder = tonic::service::Routes::builder();
+        builder
+            .add_service(mb::robot_control_server::RobotControlServer::from_arc(
+                mb_svc.clone(),
+            ))
+            .add_service(
+                mb::robot_external_control_server::RobotExternalControlServer::from_arc(
+                    mb_svc.clone(),
+                ),
+            );
+        let bs_routes = builder.routes().prepare();
+
+        let port = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().port()
+        };
+        let (gw_stop, gw_rx) = oneshot::channel();
+        // Intentionally unreachable brainstem_endpoint proves ZERO TCP loopback dial occurs.
+        let gw_cfg = BaseGatewayConfig {
+            brainstem_endpoint: "http://127.0.0.1:1".into(),
+            robot_id: Some("THUNDER-INPROC-GW".into()),
+            ..BaseGatewayConfig::default()
+        };
+        let zenoh_cfg = doso_zenoh::ZenohServerConfig {
+            listen: vec![format!("tcp/127.0.0.1:{port}")],
+            prefix: "doso/inproc_test".to_owned(),
+            scouting_multicast: false,
+            shm_enabled: false,
+            api_key: None,
+            ..Default::default()
+        };
+        let zh = spawn_zenoh_base_gateway(
+            BaseGatewayService::with_in_process_brainstem(gw_cfg, bs_routes),
+            zenoh_cfg,
+            std::collections::HashSet::new(),
+            gw_rx,
+        )
+        .await
+        .unwrap();
+
+        let robot = RobotClient::connect(format!("zenoh://127.0.0.1:{port}/inproc_test"))
+            .await
+            .unwrap();
+        assert!(robot.is_zenoh());
+        assert_eq!(robot.system().ping().await.unwrap().status, "ok");
+
+        robot.sport().stand_up(None).await.unwrap();
+        let bh = robot.sport().set_body_height(0.36, None).await.unwrap();
+        assert!((bh.target_height_m - 0.36).abs() < 1e-6);
+
+        let mut teleop = robot.motion().claim_control(None).await.unwrap();
+        let reply = teleop
+            .send_velocity(
+                doso::TeleopVelocity {
+                    vx_m_s: 0.3,
+                    vy_m_s: 0.0,
+                    yaw_rad_s: 0.0,
+                    deadman: true,
+                    manual_mode: false,
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(reply.accepted);
+        assert!(teleop.release_control(None).await.unwrap().accepted);
+
+        let mut imu = robot.observations().watch_imu().await.unwrap();
+        let sample = tokio::time::timeout(Duration::from_secs(2), imu.message())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert!(sample.orientation_world_to_body.is_some());
+        drop(imu);
+
+        assert!(mb_svc
+            .calls
+            .lock()
+            .unwrap()
+            .contains(&"stand_up".to_string()));
+
+        let _ = gw_stop.send(());
+        let _ = zh.task.await;
     }
 }
