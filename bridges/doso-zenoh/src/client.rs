@@ -132,12 +132,14 @@ pub(crate) fn encode_base64(input: &[u8]) -> String {
 pub(crate) async fn wait_for_matching_subscriber(
     publisher: &zenoh::pubsub::Publisher<'_>,
     max_wait: Duration,
-) -> Option<MatchListener> {
-    let listener = publisher
-        .matching_listener()
-        .with(RingChannel::new(8))
-        .await
-        .ok()?;
+) -> Option<SafeZenoh<MatchListener>> {
+    let listener = SafeZenoh::new(
+        publisher
+            .matching_listener()
+            .with(RingChannel::new(8))
+            .await
+            .ok()?,
+    );
     if let Ok(status) = publisher.matching_status().await {
         if status.matching() {
             return Some(listener);
@@ -229,18 +231,56 @@ where
     }
 }
 
-/// Drop a Zenoh entity safely without triggering `ZRuntime::block_in_place` panics on
-/// `current_thread` or blocking when called outside a multi-thread runtime.
+/// Spawn cleanup work triggered from a `Drop` implementation (`CancelGuard`, `ManagedSession`)
+/// onto the static fallback runtime so it NEVER invokes `tokio::spawn` on a shutting-down
+/// caller Tokio runtime (where Tokio synchronously drops the future while
+/// `tokio::runtime::context::current`'s `RefCell` is still borrowed).
+pub(crate) fn spawn_zenoh_cleanup<F>(fut: F)
+where
+    F: Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    zenoh_fallback_runtime().spawn(fut);
+}
+
+/// Drop a Zenoh entity safely on the static fallback runtime's blocking pool so `Drop` NEVER
+/// runs `ZRuntime::block_in_place` on a caller Tokio worker thread (which panics on
+/// `current_thread` and causes a `RefCell already borrowed` double-panic `SIGABRT` if a
+/// caller Tokio runtime is shutting down).
 pub(crate) fn drop_zenoh<T: Send + 'static>(val: T) {
-    if needs_fallback_runtime() {
-        zenoh_fallback_runtime().spawn_blocking(move || drop(val));
-    } else {
-        drop(val);
+    zenoh_fallback_runtime().spawn_blocking(move || drop(val));
+}
+
+/// RAII wrapper ensuring any Zenoh entity (`Publisher`, `Subscriber`, `Queryable`,
+/// `MatchListener`, reply receivers) drops asynchronously via [`drop_zenoh`] even if its
+/// owning future is cancelled mid-`.await` or dropped during Tokio runtime shutdown.
+pub(crate) struct SafeZenoh<T: Send + 'static>(Option<T>);
+
+impl<T: Send + 'static> SafeZenoh<T> {
+    pub(crate) fn new(val: T) -> Self {
+        Self(Some(val))
+    }
+}
+
+impl<T: Send + 'static> std::ops::Deref for SafeZenoh<T> {
+    type Target = T;
+
+    fn deref(&self) -> &Self::Target {
+        self.0.as_ref().expect("SafeZenoh alive until drop")
+    }
+}
+
+impl<T: Send + 'static> Drop for SafeZenoh<T> {
+    fn drop(&mut self) {
+        if let Some(val) = self.0.take() {
+            drop_zenoh(val);
+        }
     }
 }
 
 /// `zenoh::Session` wrapper whose `Drop` safely offloads `Session::close` without blocking
-/// Tokio worker threads or panicking when dropped on `current_thread` / non-Tokio threads.
+/// Tokio worker threads or panicking when dropped on `current_thread` / non-Tokio threads /
+/// shutting-down Tokio runtimes.
 pub struct ManagedSession {
     inner: Option<Session>,
 }
@@ -268,18 +308,9 @@ impl std::ops::Deref for ManagedSession {
 impl Drop for ManagedSession {
     fn drop(&mut self) {
         if let Some(session) = self.inner.take() {
-            match tokio::runtime::Handle::try_current() {
-                Ok(h) if h.runtime_flavor() != tokio::runtime::RuntimeFlavor::CurrentThread => {
-                    h.spawn(async move {
-                        let _ = session.close().await;
-                    });
-                }
-                _ => {
-                    zenoh_fallback_runtime().spawn(async move {
-                        let _ = session.close().await;
-                    });
-                }
-            }
+            spawn_zenoh_cleanup(async move {
+                let _ = session.close().await;
+            });
         }
     }
 }
@@ -531,7 +562,7 @@ impl ZenohChannel {
             .timeout(timeout)
             .await
         {
-            Ok(r) => r,
+            Ok(r) => SafeZenoh::new(r),
             Err(err) => {
                 return Ok(grpc_error_response(Status::unavailable(format!(
                     "zenoh query failed: {err}"
@@ -539,25 +570,21 @@ impl ZenohChannel {
             }
         };
 
-        let out =
-            match tokio::time::timeout(timeout + Duration::from_millis(250), replies.recv_async())
-                .await
-            {
-                Ok(Ok(reply)) => match reply.result() {
-                    Ok(sample) => Ok(grpc_unary_response(
-                        sample.payload().to_bytes().into_owned(),
-                    )),
-                    Err(err) => Ok(grpc_error_response(decode_reply_error(err))),
-                },
-                Ok(Err(_)) => Ok(grpc_error_response(Status::unavailable(format!(
-                    "no Zenoh queryable answered {key}"
-                )))),
-                Err(_) => Ok(grpc_error_response(Status::deadline_exceeded(format!(
-                    "Zenoh RPC {grpc_path} timed out"
-                )))),
-            };
-        drop_zenoh(replies);
-        out
+        match tokio::time::timeout(timeout + Duration::from_millis(250), replies.recv_async()).await
+        {
+            Ok(Ok(reply)) => match reply.result() {
+                Ok(sample) => Ok(grpc_unary_response(
+                    sample.payload().to_bytes().into_owned(),
+                )),
+                Err(err) => Ok(grpc_error_response(decode_reply_error(err))),
+            },
+            Ok(Err(_)) => Ok(grpc_error_response(Status::unavailable(format!(
+                "no Zenoh queryable answered {key}"
+            )))),
+            Err(_) => Ok(grpc_error_response(Status::deadline_exceeded(format!(
+                "Zenoh RPC {grpc_path} timed out"
+            )))),
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -599,7 +626,7 @@ impl ZenohChannel {
             .timeout(query_timeout)
             .await
         {
-            Ok(r) => r,
+            Ok(r) => SafeZenoh::new(r),
             Err(err) => {
                 return Ok(grpc_error_response(Status::unavailable(format!(
                     "zenoh multi-reply query failed: {err}"
@@ -655,7 +682,6 @@ impl ZenohChannel {
                     }
                 }
             }
-            drop(replies);
         });
 
         Ok(grpc_ok_response(
@@ -688,7 +714,7 @@ impl ZenohChannel {
             .with(RingChannel::new(ring_cap))
             .await
         {
-            Ok(sub) => sub,
+            Ok(sub) => SafeZenoh::new(sub),
             Err(err) => {
                 return Ok(grpc_error_response(Status::unavailable(format!(
                     "zenoh subscribe failed: {err}"
@@ -701,6 +727,7 @@ impl ZenohChannel {
                 .with(RingChannel::new(ring_cap))
                 .await
                 .ok()
+                .map(SafeZenoh::new)
         } else {
             None
         };
@@ -724,10 +751,8 @@ impl ZenohChannel {
             .timeout(timeout)
             .await
         {
-            Ok(r) => r,
+            Ok(r) => SafeZenoh::new(r),
             Err(err) => {
-                drop_zenoh(session_sub);
-                drop_zenoh(broadcast_sub);
                 return Ok(grpc_error_response(Status::unavailable(format!(
                     "zenoh stream open query failed: {err}"
                 ))));
@@ -736,7 +761,7 @@ impl ZenohChannel {
 
         let open_res =
             tokio::time::timeout(timeout + Duration::from_millis(250), replies.recv_async()).await;
-        drop_zenoh(replies);
+        drop(replies);
 
         let (initial_msg, use_broadcast, session_token) = match open_res {
             Ok(Ok(reply)) => match reply.result() {
@@ -760,21 +785,15 @@ impl ZenohChannel {
                     )
                 }
                 Err(err) => {
-                    drop_zenoh(session_sub);
-                    drop_zenoh(broadcast_sub);
                     return Ok(grpc_error_response(decode_reply_error(err)));
                 }
             },
             Ok(Err(_)) => {
-                drop_zenoh(session_sub);
-                drop_zenoh(broadcast_sub);
                 return Ok(grpc_error_response(Status::unavailable(format!(
                     "no Zenoh queryable answered stream {rpc_key}"
                 ))));
             }
             Err(_) => {
-                drop_zenoh(session_sub);
-                drop_zenoh(broadcast_sub);
                 return Ok(grpc_error_response(Status::deadline_exceeded(format!(
                     "Zenoh stream open {grpc_path} timed out"
                 ))));
@@ -782,7 +801,7 @@ impl ZenohChannel {
         };
 
         let active_sub = if use_broadcast {
-            drop_zenoh(session_sub);
+            drop(session_sub);
             match broadcast_sub {
                 Some(b) => b,
                 None => match self
@@ -791,7 +810,7 @@ impl ZenohChannel {
                     .with(RingChannel::new(ring_cap))
                     .await
                 {
-                    Ok(b) => b,
+                    Ok(b) => SafeZenoh::new(b),
                     Err(err) => {
                         return Ok(grpc_error_response(Status::unavailable(format!(
                             "failed subscribing to Zenoh broadcast topic: {err}"
@@ -800,7 +819,7 @@ impl ZenohChannel {
                 },
             }
         } else {
-            drop_zenoh(broadcast_sub);
+            drop(broadcast_sub);
             session_sub
         };
 
@@ -815,7 +834,7 @@ impl ZenohChannel {
         let close_token = session_token.clone();
         let guard = CancelGuard::new(move || {
             if send_close {
-                spawn_zenoh_task(async move {
+                spawn_zenoh_cleanup(async move {
                     let mut req = close_session
                         .put(&close_key, ZBytes::new())
                         .priority(Priority::InteractiveHigh)
@@ -872,7 +891,6 @@ impl ZenohChannel {
                     }
                 }
             }
-            drop(active_sub);
         });
 
         Ok(grpc_ok_response(
@@ -905,7 +923,7 @@ impl ZenohChannel {
             .with(RingChannel::new(64))
             .await
         {
-            Ok(sub) => sub,
+            Ok(sub) => SafeZenoh::new(sub),
             Err(err) => {
                 return Ok(grpc_error_response(Status::unavailable(format!(
                     "zenoh bidi reply subscribe failed: {err}"
@@ -932,9 +950,8 @@ impl ZenohChannel {
             .express(true)
             .await
         {
-            Ok(p) => p,
+            Ok(p) => SafeZenoh::new(p),
             Err(err) => {
-                drop_zenoh(reply_sub);
                 return Ok(grpc_error_response(Status::unavailable(format!(
                     "zenoh bidi realtime cmd publisher failed: {err}"
                 ))));
@@ -948,10 +965,8 @@ impl ZenohChannel {
             .express(true)
             .await
         {
-            Ok(p) => p,
+            Ok(p) => SafeZenoh::new(p),
             Err(err) => {
-                drop_zenoh(reply_sub);
-                drop_zenoh(cmd_pub_rt);
                 return Ok(grpc_error_response(Status::unavailable(format!(
                     "zenoh bidi control cmd publisher failed: {err}"
                 ))));
@@ -966,9 +981,6 @@ impl ZenohChannel {
                 Ok(Some(f)) => break Some(f),
                 Ok(None) => {}
                 Err(err) => {
-                    drop_zenoh(reply_sub);
-                    drop_zenoh(cmd_pub_rt);
-                    drop_zenoh(cmd_pub_ctrl);
                     return Ok(grpc_error_response(Status::invalid_argument(format!(
                         "invalid initial bidi gRPC frame: {err}"
                     ))));
@@ -981,18 +993,12 @@ impl ZenohChannel {
                     }
                 }
                 Ok(Some(Err(err))) => {
-                    drop_zenoh(reply_sub);
-                    drop_zenoh(cmd_pub_rt);
-                    drop_zenoh(cmd_pub_ctrl);
                     return Ok(grpc_error_response(Status::invalid_argument(format!(
                         "bidi request stream error: {err}"
                     ))));
                 }
                 Ok(None) => break None,
                 Err(_) => {
-                    drop_zenoh(reply_sub);
-                    drop_zenoh(cmd_pub_rt);
-                    drop_zenoh(cmd_pub_ctrl);
                     return Ok(grpc_error_response(Status::deadline_exceeded(
                         "timed out waiting for initial bidi request frame",
                     )));
@@ -1021,11 +1027,8 @@ impl ZenohChannel {
             .timeout(timeout)
             .await
         {
-            Ok(r) => r,
+            Ok(r) => SafeZenoh::new(r),
             Err(err) => {
-                drop_zenoh(reply_sub);
-                drop_zenoh(cmd_pub_rt);
-                drop_zenoh(cmd_pub_ctrl);
                 return Ok(grpc_error_response(Status::unavailable(format!(
                     "zenoh bidi open query failed: {err}"
                 ))));
@@ -1034,7 +1037,7 @@ impl ZenohChannel {
 
         let open_res =
             tokio::time::timeout(timeout + Duration::from_millis(250), replies.recv_async()).await;
-        drop_zenoh(replies);
+        drop(replies);
 
         let (initial_reply, session_token) = match open_res {
             Ok(Ok(reply)) => match reply.result() {
@@ -1047,24 +1050,15 @@ impl ZenohChannel {
                     (if bytes.is_empty() { None } else { Some(bytes) }, s_tok)
                 }
                 Err(err) => {
-                    drop_zenoh(reply_sub);
-                    drop_zenoh(cmd_pub_rt);
-                    drop_zenoh(cmd_pub_ctrl);
                     return Ok(grpc_error_response(decode_reply_error(err)));
                 }
             },
             Ok(Err(_)) => {
-                drop_zenoh(reply_sub);
-                drop_zenoh(cmd_pub_rt);
-                drop_zenoh(cmd_pub_ctrl);
                 return Ok(grpc_error_response(Status::unavailable(format!(
                     "no Zenoh queryable answered bidi stream {rpc_key}"
                 ))));
             }
             Err(_) => {
-                drop_zenoh(reply_sub);
-                drop_zenoh(cmd_pub_rt);
-                drop_zenoh(cmd_pub_ctrl);
                 return Ok(grpc_error_response(Status::deadline_exceeded(format!(
                     "Zenoh bidi open {grpc_path} timed out"
                 ))));
@@ -1187,7 +1181,7 @@ impl ZenohChannel {
         let close_token_dn = session_token.clone();
         let guard = CancelGuard::new(move || {
             pump_task.abort();
-            spawn_zenoh_task(async move {
+            spawn_zenoh_cleanup(async move {
                 let mut req = close_session_dn
                     .put(&close_topic_dn, ZBytes::new())
                     .priority(Priority::InteractiveHigh)
@@ -1241,7 +1235,6 @@ impl ZenohChannel {
                     }
                 }
             }
-            drop(reply_sub);
         });
 
         Ok(grpc_ok_response(

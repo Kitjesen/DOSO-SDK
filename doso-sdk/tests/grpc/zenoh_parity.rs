@@ -1317,3 +1317,48 @@ async fn zenoh_low_level_redirect_inherits_uri_path_prefix() {
     let _ = fast_tx.send(());
     let _ = main_tx.send(());
 }
+
+#[test]
+fn zenoh_runtime_shutdown_with_active_bidi_and_streams_never_aborts() {
+    // Regression test for Tokio runtime shutdown double-panic (`RefCell already borrowed` /
+    // `SIGABRT`): dropping a multi-thread Tokio `Runtime` while spawned tasks still hold
+    // active Zenoh `ExternalControl` / `Teleop` / server-stream handles must cleanly offload
+    // `CancelGuard` and `ManagedSession::drop` onto the static fallback runtime without panic.
+    for iter in 0..5 {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async move {
+            let (ready_tx, ready_rx) = oneshot::channel();
+            tokio::spawn(async move {
+                let fixture = ZenohFixture::new(None, HashSet::new()).await;
+                let mut cfg = Config::zenoh(&fixture.endpoint);
+                cfg.api_key = Some("test-only-key".into());
+                cfg.timeout = Duration::from_secs(4);
+                let client = DosoClient::with_config(cfg).await.unwrap();
+                let _ll = client
+                    .low_level(Some(&format!("rt-drop-ll-{iter}")))
+                    .await
+                    .unwrap();
+                let _teleop = client
+                    .motion()
+                    .claim_control(Some(&format!("rt-drop-tp-{iter}")))
+                    .await
+                    .unwrap();
+                let _stream = client.motion().watch_velocity().await.unwrap();
+                let _ = ready_tx.send(());
+                futures_pending().await;
+            });
+            ready_rx.await.unwrap();
+        });
+        // Dropping `rt` cancels the spawned task and runs `CancelGuard` + `ManagedSession::drop`
+        // during runtime shutdown.
+        drop(rt);
+    }
+}
+
+async fn futures_pending() {
+    std::future::pending::<()>().await;
+}

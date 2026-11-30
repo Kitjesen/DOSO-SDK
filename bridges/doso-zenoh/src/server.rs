@@ -38,7 +38,8 @@ use zenoh::Session;
 
 use crate::client::{
     drop_zenoh, encode_base64, open_zenoh_session, serde_json_array, serde_json_string,
-    spawn_zenoh_task, wait_for_matching_subscriber, ManagedSession, MatchListener, ATTACH_TOPIC,
+    spawn_zenoh_task, wait_for_matching_subscriber, ManagedSession, MatchListener, SafeZenoh,
+    ATTACH_TOPIC,
 };
 use crate::codec::{
     constant_time_eq, decode_attachment, encode_attachment, encode_grpc_frame, encode_status_error,
@@ -303,11 +304,13 @@ pub async fn spawn_zenoh_server(
     let zcfg = build_server_config(&cfg)?;
     let session = open_zenoh_session(zcfg).await?;
     let rpc_wildcard = format!("{prefix}/rpc/**");
-    let queryable = session
-        .declare_queryable(rpc_wildcard.clone())
-        .complete(true)
-        .await
-        .map_err(|e| anyhow::anyhow!("failed declaring Zenoh queryable {rpc_wildcard}: {e}"))?;
+    let queryable = SafeZenoh::new(
+        session
+            .declare_queryable(rpc_wildcard.clone())
+            .complete(true)
+            .await
+            .map_err(|e| anyhow::anyhow!("failed declaring Zenoh queryable {rpc_wildcard}: {e}"))?,
+    );
 
     let session_task = Arc::clone(&session);
     let prefix_task = prefix.clone();
@@ -412,7 +415,7 @@ async fn wait_valid_close(
 /// least `grace` continuously (detects abrupt client `SIGKILL` / Wi-Fi disconnect).
 async fn watch_subscriber_departure(
     publisher: &Publisher<'_>,
-    listener: MatchListener,
+    listener: SafeZenoh<MatchListener>,
     grace: Duration,
 ) {
     let mut unmatched_since = match publisher.matching_status().await {
@@ -916,7 +919,7 @@ async fn handle_server_stream_query(
         .with(RingChannel::new(4))
         .await
     {
-        Ok(s) => s,
+        Ok(s) => SafeZenoh::new(s),
         Err(err) => {
             reply_status_err(&query, &Status::internal(err.to_string())).await;
             return;
@@ -940,7 +943,7 @@ async fn handle_server_stream_query(
         .express(true)
         .await
     {
-        Ok(p) => p,
+        Ok(p) => SafeZenoh::new(p),
         Err(err) => {
             reply_status_err(&query, &Status::internal(err.to_string())).await;
             return;
@@ -1099,7 +1102,7 @@ async fn handle_bidi_query(
         .with(RingChannel::new(64))
         .await
     {
-        Ok(s) => s,
+        Ok(s) => SafeZenoh::new(s),
         Err(err) => {
             reply_status_err(&query, &Status::internal(err.to_string())).await;
             return;
@@ -1110,7 +1113,7 @@ async fn handle_bidi_query(
         .with(RingChannel::new(4))
         .await
     {
-        Ok(s) => s,
+        Ok(s) => SafeZenoh::new(s),
         Err(err) => {
             reply_status_err(&query, &Status::internal(err.to_string())).await;
             return;
@@ -1130,7 +1133,7 @@ async fn handle_bidi_query(
         .express(true)
         .await
     {
-        Ok(p) => p,
+        Ok(p) => SafeZenoh::new(p),
         Err(err) => {
             reply_status_err(&query, &Status::internal(err.to_string())).await;
             return;
