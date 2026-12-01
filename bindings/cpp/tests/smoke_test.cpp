@@ -192,6 +192,48 @@ int main() {
     assert(state.remote_buttons == 3);
     ll.close();
   }
+  {
+    const auto vctrl0 = z_robot.voice().audio_control();
+    assert(std::abs(vctrl0.speaker_volume - 0.8) < 1e-6);
+    DosoVoiceAudioControlPatch vpatch{};
+    vpatch.speaker_volume = 0.55;
+    vpatch.has_speaker_volume = 1;
+    vpatch.mic_muted = 1;
+    vpatch.has_mic_muted = 1;
+    const auto vctrl1 = z_robot.voice().set_audio_control(vpatch);
+    assert(std::abs(vctrl1.speaker_volume - 0.55) < 1e-6);
+    assert(vctrl1.mic_muted);
+    z_robot.voice().interrupt("cpp_smoke");
+    const std::string syn_id = z_robot.voice().synthesize("合成音频测试");
+    assert(syn_id == "syn-mock-1");
+    const auto wav = z_robot.voice().download_audio(syn_id);
+    assert(wav.size() == 12 && std::memcmp(wav.data(), "RIFF_MOCKWAV", 12) == 0);
+    auto ev_stream = z_robot.voice().start_events(true, false);
+    std::string ev_json;
+    bool got_ev = false;
+    for (int i = 0; i < 50; ++i) {
+      if (ev_stream.poll_json(ev_json)) {
+        got_ev = true;
+        break;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    }
+    assert(got_ev && ev_json.find("transcript") != std::string::npos);
+    auto aud = z_robot.voice().open_audio_stream(DOSO_VOICE_STREAM_INTERCOM_PLAY);
+    const std::array<uint8_t, 4> pcm{7, 8, 9, 10};
+    aud.push(pcm.data(), pcm.size());
+    std::vector<uint8_t> echoed;
+    bool got_pcm = false;
+    for (int i = 0; i < 50; ++i) {
+      if (aud.poll(echoed)) {
+        got_pcm = true;
+        break;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    }
+    assert(got_pcm && echoed.size() == 4 && echoed[0] == 7 && echoed[3] == 10);
+    aud.finish_utterance();
+  }
   stop_fn(z_mock);
 
   // Verify custom zenoh_prefix via raw tcp/ locator (`doso_robot_connect_ex`).

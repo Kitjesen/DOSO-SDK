@@ -4,9 +4,11 @@
 
 use doso_sdk::{
     ExternalControl, JointCommand, Pose, RobotClient, RobotConfig, Teleop, TeleopVelocity,
-    VoiceSpeakOptions,
+    VoiceAudioCodec, VoiceAudioControlPatch, VoiceAudioStreamMode, VoiceEventFilter,
+    VoiceListeningMode, VoiceSpeakOptions, VoiceTurnOptions,
 };
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::ffi::{c_char, CStr};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
@@ -143,6 +145,98 @@ pub struct DosoControllerSnapshot {
     pub remote_ly: f64,
     pub remote_rx: f64,
     pub remote_ry: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DosoVoiceSpeakOptions {
+    pub priority: *const c_char,
+    pub queue_policy: *const c_char,
+    pub voice_profile_id: *const c_char,
+    pub speed: f64,
+    pub pitch: f64,
+    pub volume: f64,
+    pub has_speed: u8,
+    pub has_pitch: u8,
+    pub has_volume: u8,
+    pub interrupt_current: u8,
+    pub wait: u8,
+    pub _pad: [u8; 3],
+    pub ttl_s: u32,
+    pub _pad2: u32,
+}
+
+impl Default for DosoVoiceSpeakOptions {
+    fn default() -> Self {
+        Self {
+            priority: ptr::null(),
+            queue_policy: ptr::null(),
+            voice_profile_id: ptr::null(),
+            speed: 1.0,
+            pitch: 0.0,
+            volume: 1.0,
+            has_speed: 0,
+            has_pitch: 0,
+            has_volume: 0,
+            interrupt_current: 0,
+            wait: 0,
+            _pad: [0; 3],
+            ttl_s: 0,
+            _pad2: 0,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DosoVoiceAudioControl {
+    pub speaker_volume: f64,
+    pub default_speed: f64,
+    pub default_pitch: f64,
+    pub listening_mode: i32,
+    pub speaker_muted: u8,
+    pub mic_muted: u8,
+    pub sound_cues_enabled: u8,
+    pub full_duplex_active: u8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DosoVoiceAudioControlPatch {
+    pub speaker_volume: f64,
+    pub default_speed: f64,
+    pub default_pitch: f64,
+    pub listening_mode: i32,
+    pub has_speaker_volume: u8,
+    pub has_speaker_muted: u8,
+    pub speaker_muted: u8,
+    pub has_mic_muted: u8,
+    pub mic_muted: u8,
+    pub has_listening_mode: u8,
+    pub has_sound_cues_enabled: u8,
+    pub sound_cues_enabled: u8,
+    pub has_default_speed: u8,
+    pub has_default_pitch: u8,
+    pub _pad: [u8; 2],
+}
+
+pub struct DosoVoiceEvents {
+    events: Arc<Mutex<VecDeque<String>>>,
+    latest_state: Arc<Mutex<Option<String>>>,
+    ended: Arc<std::sync::atomic::AtomicBool>,
+    event_task: JoinHandle<()>,
+    state_task: JoinHandle<()>,
+}
+
+pub struct DosoVoiceAudio {
+    sender: tokio::sync::mpsc::Sender<doso_sdk::VoiceAudioFrame>,
+    inbound: Arc<Mutex<VecDeque<Vec<u8>>>>,
+    ended: Arc<std::sync::atomic::AtomicBool>,
+    reader_task: JoinHandle<()>,
+    codec: i32,
+    sample_rate_hz: u32,
+    channels: u32,
+    seq: std::sync::atomic::AtomicU32,
 }
 
 pub struct DosoRobot {
@@ -1816,15 +1910,740 @@ pub unsafe extern "C" fn doso_voice_chat_json(
             )
             .map_err(map_sdk_err)?;
         let json = format!(
-            "{{\"reply_text\":{},\"thread_id\":{},\"turn_id\":{},\"latency_ms\":{}}}",
+            "{{\"reply_text\":{},\"thread_id\":{},\"turn_id\":{},\"latency_ms\":{},\"spoken\":{},\"playback_id\":{}}}",
             json_quote(&reply.reply_text),
             json_quote(&reply.thread_id),
             json_quote(&reply.turn_id),
             reply.latency_ms,
+            if reply.spoken { "true" } else { "false" },
+            json_quote(&reply.playback_id),
         );
         write_c_string(&json, buf, cap);
         Ok(())
     })
+}
+
+fn speak_options_from_ffi(opts: *const DosoVoiceSpeakOptions) -> Result<VoiceSpeakOptions, String> {
+    if opts.is_null() {
+        return Ok(VoiceSpeakOptions::default());
+    }
+    let raw = unsafe { &*opts };
+    Ok(VoiceSpeakOptions {
+        priority: unsafe { optional_str(raw.priority)? }
+            .unwrap_or("normal")
+            .to_owned(),
+        queue_policy: unsafe { optional_str(raw.queue_policy)? }
+            .unwrap_or("enqueue")
+            .to_owned(),
+        voice_profile_id: unsafe { optional_str(raw.voice_profile_id)? }
+            .unwrap_or("")
+            .to_owned(),
+        speed: (raw.has_speed != 0).then_some(raw.speed),
+        pitch: (raw.has_pitch != 0).then_some(raw.pitch),
+        volume: (raw.has_volume != 0).then_some(raw.volume),
+        interrupt_current: raw.interrupt_current != 0,
+        wait: raw.wait != 0,
+        ttl_s: raw.ttl_s,
+    })
+}
+
+fn audio_control_to_ffi(ctrl: &doso_sdk::VoiceAudioControl) -> DosoVoiceAudioControl {
+    DosoVoiceAudioControl {
+        speaker_volume: ctrl.speaker_volume,
+        default_speed: ctrl.default_speed,
+        default_pitch: ctrl.default_pitch,
+        listening_mode: ctrl.listening_mode,
+        speaker_muted: u8::from(ctrl.speaker_muted),
+        mic_muted: u8::from(ctrl.mic_muted),
+        sound_cues_enabled: u8::from(ctrl.sound_cues_enabled),
+        full_duplex_active: u8::from(ctrl.full_duplex_active),
+    }
+}
+
+fn voice_state_to_json(st: &doso_sdk::VoiceRuntimeState) -> String {
+    let audio = st.audio.as_ref();
+    format!(
+        "{{\"agent_state\":{},\"active_playback_id\":{},\"active_turn_id\":{},\"active_thread_id\":{},\"realtime_s2s_active\":{},\"timestamp_ns\":{},\"speaker_volume\":{},\"speaker_muted\":{},\"mic_muted\":{},\"listening_mode\":{},\"sound_cues_enabled\":{}}}",
+        st.agent_state,
+        json_quote(&st.active_playback_id),
+        json_quote(&st.active_turn_id),
+        json_quote(&st.active_thread_id),
+        if st.realtime_s2s_active { "true" } else { "false" },
+        st.timestamp_ns,
+        audio.map_or(1.0, |a| a.speaker_volume),
+        if audio.is_some_and(|a| a.speaker_muted) { "true" } else { "false" },
+        if audio.is_some_and(|a| a.mic_muted) { "true" } else { "false" },
+        audio.map_or(0, |a| a.listening_mode),
+        if audio.is_some_and(|a| a.sound_cues_enabled) { "true" } else { "false" },
+    )
+}
+
+fn voice_event_to_json(ev: &doso_sdk::VoiceEvent) -> String {
+    use doso_sdk::rpc::voice_event::Payload;
+    let (kind, body) = match &ev.payload {
+        Some(Payload::Wake(w)) => (
+            "wake",
+            format!(
+                "{{\"keyword\":{},\"confidence\":{},\"source\":{}}}",
+                json_quote(&w.keyword),
+                w.confidence,
+                json_quote(&w.source)
+            ),
+        ),
+        Some(Payload::Vad(v)) => (
+            "vad",
+            format!(
+                "{{\"speech_active\":{},\"rms_db\":{}}}",
+                if v.speech_active { "true" } else { "false" },
+                v.rms_db
+            ),
+        ),
+        Some(Payload::Transcript(t)) => (
+            "transcript",
+            format!(
+                "{{\"text\":{},\"is_final\":{},\"confidence\":{},\"language\":{},\"provider\":{}}}",
+                json_quote(&t.text),
+                if t.is_final { "true" } else { "false" },
+                t.confidence,
+                json_quote(&t.language),
+                json_quote(&t.provider)
+            ),
+        ),
+        Some(Payload::Assistant(a)) => (
+            "assistant",
+            format!(
+                "{{\"text\":{},\"is_final\":{},\"provider\":{},\"model\":{}}}",
+                json_quote(&a.text),
+                if a.is_final { "true" } else { "false" },
+                json_quote(&a.provider),
+                json_quote(&a.model)
+            ),
+        ),
+        Some(Payload::Playback(p)) => (
+            "playback",
+            format!(
+                "{{\"playback_id\":{},\"state\":{},\"playback_state\":{},\"priority\":{},\"text_chars\":{},\"message\":{}}}",
+                json_quote(&p.playback_id),
+                json_quote(&p.state),
+                p.playback_state,
+                json_quote(&p.priority),
+                p.text_chars,
+                json_quote(&p.message)
+            ),
+        ),
+        Some(Payload::BargeIn(b)) => (
+            "barge_in",
+            format!(
+                "{{\"stage\":{},\"reason\":{},\"playback_resumed\":{}}}",
+                json_quote(&b.stage),
+                json_quote(&b.reason),
+                if b.playback_resumed { "true" } else { "false" }
+            ),
+        ),
+        Some(Payload::Error(e)) => (
+            "error",
+            format!(
+                "{{\"code\":{},\"message\":{},\"stage\":{}}}",
+                json_quote(&e.code),
+                json_quote(&e.message),
+                json_quote(&e.stage)
+            ),
+        ),
+        None => ("unknown", "{}".to_owned()),
+    };
+    format!(
+        "{{\"seq\":{},\"timestamp_ns\":{},\"voice_turn_id\":{},\"thread_id\":{},\"kind\":{},\"payload\":{}}}",
+        ev.seq,
+        ev.timestamp_ns,
+        json_quote(&ev.voice_turn_id),
+        json_quote(&ev.thread_id),
+        json_quote(kind),
+        body,
+    )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn doso_voice_speak_ex(
+    robot: *const DosoRobot,
+    text: *const c_char,
+    opts: *const DosoVoiceSpeakOptions,
+    playback_id_buf: *mut c_char,
+    playback_id_cap: usize,
+) -> i32 {
+    ffi_status(|| {
+        let robot = robot.as_ref().ok_or("robot handle is null")?;
+        let text = required_str(text, "text")?;
+        let options = speak_options_from_ffi(opts)?;
+        let pb = runtime()
+            .block_on(robot.client().voice().speak(text, options, None))
+            .map_err(map_sdk_err)?;
+        write_c_string(&pb.playback_id, playback_id_buf, playback_id_cap);
+        Ok(())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn doso_voice_synthesize(
+    robot: *const DosoRobot,
+    text: *const c_char,
+    opts: *const DosoVoiceSpeakOptions,
+    playback_id_buf: *mut c_char,
+    playback_id_cap: usize,
+) -> i32 {
+    ffi_status(|| {
+        let robot = robot.as_ref().ok_or("robot handle is null")?;
+        let text = required_str(text, "text")?;
+        let options = speak_options_from_ffi(opts)?;
+        let pb = runtime()
+            .block_on(robot.client().voice().synthesize(text, options, None))
+            .map_err(map_sdk_err)?;
+        write_c_string(&pb.playback_id, playback_id_buf, playback_id_cap);
+        Ok(())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn doso_voice_download_audio(
+    robot: *const DosoRobot,
+    playback_id: *const c_char,
+    out_buf: *mut u8,
+    cap: usize,
+    out_len: *mut usize,
+) -> i32 {
+    ffi_status(|| {
+        let robot = robot.as_ref().ok_or("robot handle is null")?;
+        let playback_id = required_str(playback_id, "playback_id")?;
+        let bytes = runtime()
+            .block_on(robot.client().voice().download_playback_audio(playback_id))
+            .map_err(map_sdk_err)?;
+        if !out_len.is_null() {
+            *out_len = bytes.len();
+        }
+        if bytes.len() > cap {
+            return Err(format!(
+                "audio buffer too small: need {} bytes, got {}",
+                bytes.len(),
+                cap
+            ));
+        }
+        if !out_buf.is_null() && !bytes.is_empty() {
+            ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf, bytes.len());
+        }
+        Ok(())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn doso_voice_get_audio_control(
+    robot: *const DosoRobot,
+    out_ctrl: *mut DosoVoiceAudioControl,
+) -> i32 {
+    ffi_status(|| {
+        let robot = robot.as_ref().ok_or("robot handle is null")?;
+        let out_ctrl = out_ctrl.as_mut().ok_or("out_ctrl is null")?;
+        let ctrl = runtime()
+            .block_on(robot.client().voice().audio_control())
+            .map_err(map_sdk_err)?;
+        *out_ctrl = audio_control_to_ffi(&ctrl);
+        Ok(())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn doso_voice_set_audio_control(
+    robot: *const DosoRobot,
+    patch: *const DosoVoiceAudioControlPatch,
+    out_ctrl: *mut DosoVoiceAudioControl,
+) -> i32 {
+    ffi_status(|| {
+        let robot = robot.as_ref().ok_or("robot handle is null")?;
+        let raw = patch.as_ref().ok_or("patch is null")?;
+        let mut p = VoiceAudioControlPatch::new();
+        if raw.has_speaker_volume != 0 {
+            p.speaker_volume = Some(raw.speaker_volume);
+        }
+        if raw.has_speaker_muted != 0 {
+            p.speaker_muted = Some(raw.speaker_muted != 0);
+        }
+        if raw.has_mic_muted != 0 {
+            p.mic_muted = Some(raw.mic_muted != 0);
+        }
+        if raw.has_listening_mode != 0 {
+            let mode = VoiceListeningMode::try_from(raw.listening_mode)
+                .map_err(|_| format!("invalid listening_mode: {}", raw.listening_mode))?;
+            p.listening_mode = Some(mode);
+        }
+        if raw.has_sound_cues_enabled != 0 {
+            p.sound_cues_enabled = Some(raw.sound_cues_enabled != 0);
+        }
+        if raw.has_default_speed != 0 {
+            p.default_speed = Some(raw.default_speed);
+        }
+        if raw.has_default_pitch != 0 {
+            p.default_pitch = Some(raw.default_pitch);
+        }
+        let ctrl = runtime()
+            .block_on(robot.client().voice().set_audio_control(p, None))
+            .map_err(map_sdk_err)?;
+        if let Some(out) = out_ctrl.as_mut() {
+            *out = audio_control_to_ffi(&ctrl);
+        }
+        Ok(())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn doso_voice_interrupt(
+    robot: *const DosoRobot,
+    reason: *const c_char,
+    stop_playback: u8,
+    cancel_generation: u8,
+) -> i32 {
+    ffi_status(|| {
+        let robot = robot.as_ref().ok_or("robot handle is null")?;
+        let reason = optional_str(reason)?;
+        let _ = runtime()
+            .block_on(robot.client().voice().interrupt_with(
+                reason,
+                Some(stop_playback != 0),
+                Some(cancel_generation != 0),
+                None,
+            ))
+            .map_err(map_sdk_err)?;
+        Ok(())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn doso_voice_submit_turn_json(
+    robot: *const DosoRobot,
+    text: *const c_char,
+    thread_id: *const c_char,
+    speak_reply: u8,
+    risk_acknowledged: u8,
+    buf: *mut c_char,
+    cap: usize,
+) -> i32 {
+    ffi_status(|| {
+        let robot = robot.as_ref().ok_or("robot handle is null")?;
+        let text = required_str(text, "text")?;
+        let thread_id = optional_str(thread_id)?;
+        let mut opts = VoiceTurnOptions::new(text);
+        opts.thread_id = thread_id.map(str::to_owned);
+        opts.speak_reply = speak_reply != 0;
+        opts.risk_acknowledged = risk_acknowledged != 0;
+        let reply = runtime()
+            .block_on(robot.client().voice().submit_voice_turn(opts, None))
+            .map_err(map_sdk_err)?;
+        let json = format!(
+            "{{\"handled\":{},\"reason\":{},\"reply_text\":{},\"thread_id\":{}}}",
+            if reply.handled { "true" } else { "false" },
+            json_quote(&reply.reason),
+            json_quote(&reply.reply_text),
+            json_quote(&reply.thread_id),
+        );
+        write_c_string(&json, buf, cap);
+        Ok(())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn doso_voice_history_json(
+    robot: *const DosoRobot,
+    thread_id: *const c_char,
+    limit: u32,
+    buf: *mut c_char,
+    cap: usize,
+) -> i32 {
+    ffi_status(|| {
+        let robot = robot.as_ref().ok_or("robot handle is null")?;
+        let thread_id = optional_str(thread_id)?;
+        let reply = runtime()
+            .block_on(robot.client().voice().list_history(thread_id, limit))
+            .map_err(map_sdk_err)?;
+        let items: Vec<String> = reply
+            .messages
+            .iter()
+            .map(|m| {
+                format!(
+                    "{{\"role\":{},\"text\":{},\"thread_id\":{},\"turn_id\":{},\"channel\":{},\"timestamp_ms\":{}}}",
+                    json_quote(&m.role),
+                    json_quote(&m.text),
+                    json_quote(&m.thread_id),
+                    json_quote(&m.turn_id),
+                    json_quote(&m.channel),
+                    m.timestamp_ms,
+                )
+            })
+            .collect();
+        let json = format!(
+            "{{\"thread_id\":{},\"total_count\":{},\"messages\":[{}]}}",
+            json_quote(&reply.thread_id),
+            reply.total_count,
+            items.join(","),
+        );
+        write_c_string(&json, buf, cap);
+        Ok(())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn doso_voice_clear_thread(
+    robot: *const DosoRobot,
+    thread_id: *const c_char,
+) -> i32 {
+    ffi_status(|| {
+        let robot = robot.as_ref().ok_or("robot handle is null")?;
+        let thread_id = optional_str(thread_id)?;
+        let receipt = runtime()
+            .block_on(robot.client().voice().clear_thread(thread_id, None))
+            .map_err(map_sdk_err)?;
+        map_receipt(receipt)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn doso_voice_devices_json(
+    robot: *const DosoRobot,
+    buf: *mut c_char,
+    cap: usize,
+) -> i32 {
+    ffi_status(|| {
+        let robot = robot.as_ref().ok_or("robot handle is null")?;
+        let resp = runtime()
+            .block_on(robot.client().voice().list_audio_devices())
+            .map_err(map_sdk_err)?;
+        let items: Vec<String> = resp
+            .devices
+            .iter()
+            .map(|d| {
+                format!(
+                    "{{\"device_id\":{},\"name\":{},\"direction\":{},\"sample_rate_hz\":{},\"channels\":{},\"is_default\":{},\"active\":{}}}",
+                    json_quote(&d.device_id),
+                    json_quote(&d.name),
+                    json_quote(&d.direction),
+                    d.sample_rate_hz,
+                    d.channels,
+                    if d.is_default { "true" } else { "false" },
+                    if d.active { "true" } else { "false" },
+                )
+            })
+            .collect();
+        let json = format!(
+            "{{\"active_input\":{},\"active_output\":{},\"aec_active\":{},\"full_duplex_supported\":{},\"devices\":[{}]}}",
+            json_quote(&resp.active_input),
+            json_quote(&resp.active_output),
+            if resp.aec_active { "true" } else { "false" },
+            if resp.full_duplex_supported { "true" } else { "false" },
+            items.join(","),
+        );
+        write_c_string(&json, buf, cap);
+        Ok(())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn doso_voice_events_start(
+    robot: *const DosoRobot,
+    include_partials: u8,
+    include_audio_levels: u8,
+    thread_id: *const c_char,
+) -> *mut DosoVoiceEvents {
+    ffi_ptr(|| {
+        let robot = robot.as_ref().ok_or("robot handle is null")?;
+        let thread_id = optional_str(thread_id)?.unwrap_or("").to_owned();
+        let client = robot.client();
+        let filter = VoiceEventFilter {
+            include_partials: include_partials != 0,
+            include_audio_levels: include_audio_levels != 0,
+            thread_id,
+        };
+        let mut ev_stream = runtime()
+            .block_on(client.voice().watch_events(filter))
+            .map_err(map_sdk_err)?;
+        let state_stream = runtime().block_on(client.voice().watch_state()).ok();
+
+        let events = Arc::new(Mutex::new(VecDeque::with_capacity(256)));
+        let latest_state = Arc::new(Mutex::new(None));
+        let ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+        let ev_q = Arc::clone(&events);
+        let ev_ended = Arc::clone(&ended);
+        let event_task = runtime().spawn(async move {
+            while let Ok(Some(ev)) = ev_stream.message().await {
+                let json = voice_event_to_json(&ev);
+                if let Ok(mut q) = ev_q.lock() {
+                    if q.len() >= 256 {
+                        q.pop_front();
+                    }
+                    q.push_back(json);
+                }
+            }
+            ev_ended.store(true, std::sync::atomic::Ordering::Release);
+        });
+
+        let st_slot = Arc::clone(&latest_state);
+        let state_task = runtime().spawn(async move {
+            if let Some(mut stream) = state_stream {
+                while let Ok(Some(st)) = stream.message().await {
+                    let json = voice_state_to_json(&st);
+                    if let Ok(mut guard) = st_slot.lock() {
+                        *guard = Some(json);
+                    }
+                }
+            }
+        });
+
+        Ok(Box::into_raw(Box::new(DosoVoiceEvents {
+            events,
+            latest_state,
+            ended,
+            event_task,
+            state_task,
+        })))
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn doso_voice_events_poll_json(
+    events: *mut DosoVoiceEvents,
+    buf: *mut c_char,
+    cap: usize,
+) -> i32 {
+    match catch_unwind(AssertUnwindSafe(|| {
+        let Some(events) = events.as_ref() else {
+            set_error("voice events handle is null");
+            return -1;
+        };
+        if let Ok(mut q) = events.events.lock() {
+            if let Some(json) = q.pop_front() {
+                write_c_string(&json, buf, cap);
+                return 1;
+            }
+        }
+        if events.ended.load(std::sync::atomic::Ordering::Acquire) {
+            return -1;
+        }
+        0
+    })) {
+        Ok(rc) => rc,
+        Err(_) => {
+            set_error("panic in doso_voice_events_poll_json");
+            -1
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn doso_voice_events_latest_state_json(
+    events: *const DosoVoiceEvents,
+    buf: *mut c_char,
+    cap: usize,
+) -> i32 {
+    match catch_unwind(AssertUnwindSafe(|| {
+        let Some(events) = events.as_ref() else {
+            set_error("voice events handle is null");
+            return -1;
+        };
+        if let Ok(guard) = events.latest_state.lock() {
+            if let Some(json) = guard.as_ref() {
+                write_c_string(json, buf, cap);
+                return 1;
+            }
+        }
+        0
+    })) {
+        Ok(rc) => rc,
+        Err(_) => {
+            set_error("panic in doso_voice_events_latest_state_json");
+            -1
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn doso_voice_events_stop(events: *mut DosoVoiceEvents) {
+    if !events.is_null() {
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            let handle = Box::from_raw(events);
+            handle.event_task.abort();
+            handle.state_task.abort();
+        }));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn doso_voice_audio_open(
+    robot: *const DosoRobot,
+    mode: i32,
+    codec: i32,
+    sample_rate_hz: u32,
+    channels: u32,
+    thread_id: *const c_char,
+) -> *mut DosoVoiceAudio {
+    ffi_ptr(|| {
+        let robot = robot.as_ref().ok_or("robot handle is null")?;
+        let mode = VoiceAudioStreamMode::try_from(mode)
+            .map_err(|_| format!("invalid audio stream mode: {mode}"))?;
+        let codec_enum = VoiceAudioCodec::try_from(codec)
+            .map_err(|_| format!("invalid audio codec: {codec}"))?;
+        let thread_id = optional_str(thread_id)?;
+        let sr = if sample_rate_hz == 0 {
+            16_000
+        } else {
+            sample_rate_hz
+        };
+        let ch = if channels == 0 { 1 } else { channels };
+        let session = runtime()
+            .block_on(
+                robot
+                    .client()
+                    .voice()
+                    .open_audio_stream(mode, codec_enum, sr, ch, thread_id),
+            )
+            .map_err(map_sdk_err)?;
+        let (sender, mut stream) = session.into_parts();
+        let inbound = Arc::new(Mutex::new(VecDeque::with_capacity(64)));
+        let ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let in_q = Arc::clone(&inbound);
+        let in_ended = Arc::clone(&ended);
+        let reader_task = runtime().spawn(async move {
+            while let Ok(Some(frame)) = stream.message().await {
+                if !frame.data.is_empty() {
+                    if let Ok(mut q) = in_q.lock() {
+                        if q.len() >= 64 {
+                            q.pop_front();
+                        }
+                        q.push_back(frame.data);
+                    }
+                }
+            }
+            in_ended.store(true, std::sync::atomic::Ordering::Release);
+        });
+        Ok(Box::into_raw(Box::new(DosoVoiceAudio {
+            sender,
+            inbound,
+            ended,
+            reader_task,
+            codec: codec_enum as i32,
+            sample_rate_hz: sr,
+            channels: ch,
+            seq: std::sync::atomic::AtomicU32::new(0),
+        })))
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn doso_voice_audio_push(
+    audio: *mut DosoVoiceAudio,
+    data: *const u8,
+    len: usize,
+) -> i32 {
+    ffi_status(|| {
+        let audio = audio.as_ref().ok_or("voice audio handle is null")?;
+        if data.is_null() || len == 0 {
+            return Err("audio frame data must not be empty".into());
+        }
+        let payload = std::slice::from_raw_parts(data, len).to_vec();
+        let seq = audio
+            .seq
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            .wrapping_add(1);
+        let ts_us = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_micros() as u64)
+            .unwrap_or(0);
+        let frame = doso_sdk::VoiceAudioFrame {
+            seq,
+            timestamp_us: ts_us,
+            codec: audio.codec,
+            sample_rate_hz: audio.sample_rate_hz,
+            channels: audio.channels,
+            data: payload,
+            ..Default::default()
+        };
+        audio
+            .sender
+            .try_send(frame)
+            .map_err(|e| format!("voice audio send failed: {e}"))?;
+        Ok(())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn doso_voice_audio_finish_utterance(audio: *mut DosoVoiceAudio) -> i32 {
+    ffi_status(|| {
+        let audio = audio.as_ref().ok_or("voice audio handle is null")?;
+        let seq = audio
+            .seq
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            .wrapping_add(1);
+        let frame = doso_sdk::VoiceAudioFrame {
+            seq,
+            codec: audio.codec,
+            sample_rate_hz: audio.sample_rate_hz,
+            channels: audio.channels,
+            end_of_utterance: true,
+            ..Default::default()
+        };
+        runtime()
+            .block_on(audio.sender.send(frame))
+            .map_err(|_| "voice audio stream closed".to_owned())?;
+        Ok(())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn doso_voice_audio_poll(
+    audio: *mut DosoVoiceAudio,
+    out_buf: *mut u8,
+    cap: usize,
+    out_len: *mut usize,
+) -> i32 {
+    match catch_unwind(AssertUnwindSafe(|| {
+        let Some(audio) = audio.as_ref() else {
+            set_error("voice audio handle is null");
+            return -1;
+        };
+        if let Ok(mut q) = audio.inbound.lock() {
+            if let Some(frame) = q.pop_front() {
+                if !out_len.is_null() {
+                    *out_len = frame.len();
+                }
+                if frame.len() > cap {
+                    set_error(format!(
+                        "audio frame buffer too small: need {}, got {cap}",
+                        frame.len()
+                    ));
+                    return -1;
+                }
+                if !out_buf.is_null() && !frame.is_empty() {
+                    ptr::copy_nonoverlapping(frame.as_ptr(), out_buf, frame.len());
+                }
+                return 1;
+            }
+        }
+        if audio.ended.load(std::sync::atomic::Ordering::Acquire) {
+            return -1;
+        }
+        0
+    })) {
+        Ok(rc) => rc,
+        Err(_) => {
+            set_error("panic in doso_voice_audio_poll");
+            -1
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn doso_voice_audio_close(audio: *mut DosoVoiceAudio) {
+    if !audio.is_null() {
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            let handle = Box::from_raw(audio);
+            handle.reader_task.abort();
+        }));
+    }
 }
 
 #[cfg(any(test, feature = "test-mock"))]
@@ -2656,6 +3475,12 @@ mod mock_server {
 
     #[tonic::async_trait]
     impl rpc::voice_server::Voice for MockSvc {
+        type WatchStateStream = ReceiverStream<Result<rpc::VoiceRuntimeState, Status>>;
+        type WatchEventsStream = ReceiverStream<Result<rpc::VoiceEvent, Status>>;
+        type GetPlaybackAudioStream = ReceiverStream<Result<rpc::VoiceAudioChunk, Status>>;
+        type ChatStreamStream = ReceiverStream<Result<rpc::VoiceChatChunk, Status>>;
+        type AudioStreamStream = ReceiverStream<Result<rpc::VoiceAudioFrame, Status>>;
+
         async fn status(
             &self,
             _: Request<rpc::Empty>,
@@ -2669,6 +3494,111 @@ mod mock_server {
                 asr_provider: "cloud+local".into(),
                 tts_provider: "minimax".into(),
                 raw_json: "{}".into(),
+                audio: Some(rpc::VoiceAudioControl {
+                    speaker_volume: 0.8,
+                    speaker_muted: false,
+                    mic_muted: false,
+                    listening_mode: rpc::VoiceListeningMode::WakeWord as i32,
+                    sound_cues_enabled: true,
+                    full_duplex_active: true,
+                    default_speed: 1.0,
+                    default_pitch: 0.0,
+                    active_profile: "patrol_default".into(),
+                }),
+                agent_state: rpc::VoiceAgentState::Idle as i32,
+            }))
+        }
+        async fn watch_state(
+            &self,
+            _: Request<rpc::Empty>,
+        ) -> Result<Response<Self::WatchStateStream>, Status> {
+            let (tx, rx) = mpsc::channel(4);
+            let _ = tx.try_send(Ok(rpc::VoiceRuntimeState {
+                agent_state: rpc::VoiceAgentState::Idle as i32,
+                audio: Some(rpc::VoiceAudioControl {
+                    speaker_volume: 0.8,
+                    listening_mode: rpc::VoiceListeningMode::WakeWord as i32,
+                    sound_cues_enabled: true,
+                    full_duplex_active: true,
+                    default_speed: 1.0,
+                    active_profile: "patrol_default".into(),
+                    ..Default::default()
+                }),
+                active_thread_id: "conv-mock-1".into(),
+                ..Default::default()
+            }));
+            Ok(Response::new(ReceiverStream::new(rx)))
+        }
+        async fn watch_events(
+            &self,
+            _: Request<rpc::VoiceEventFilter>,
+        ) -> Result<Response<Self::WatchEventsStream>, Status> {
+            let (tx, rx) = mpsc::channel(8);
+            let _ = tx.try_send(Ok(rpc::VoiceEvent {
+                seq: 1,
+                timestamp_ns: 1_000,
+                voice_turn_id: "vt-1".into(),
+                thread_id: "conv-mock-1".into(),
+                payload: Some(rpc::voice_event::Payload::Transcript(
+                    rpc::VoiceTranscriptEvent {
+                        text: "小算你好".into(),
+                        is_final: true,
+                        confidence: 0.98,
+                        language: "zh".into(),
+                        provider: "sherpa".into(),
+                    },
+                )),
+            }));
+            Ok(Response::new(ReceiverStream::new(rx)))
+        }
+        async fn get_audio_control(
+            &self,
+            _: Request<rpc::Empty>,
+        ) -> Result<Response<rpc::VoiceAudioControl>, Status> {
+            Ok(Response::new(rpc::VoiceAudioControl {
+                speaker_volume: 0.8,
+                speaker_muted: false,
+                mic_muted: false,
+                listening_mode: rpc::VoiceListeningMode::WakeWord as i32,
+                sound_cues_enabled: true,
+                full_duplex_active: true,
+                default_speed: 1.0,
+                default_pitch: 0.0,
+                active_profile: "patrol_default".into(),
+            }))
+        }
+        async fn set_audio_control(
+            &self,
+            req: Request<rpc::VoiceSetAudioControlRequest>,
+        ) -> Result<Response<rpc::VoiceAudioControl>, Status> {
+            self.writes.fetch_add(1, Ordering::Relaxed);
+            let body = req.into_inner();
+            Ok(Response::new(rpc::VoiceAudioControl {
+                speaker_volume: body.speaker_volume.unwrap_or(0.8),
+                speaker_muted: body.speaker_muted.unwrap_or(false),
+                mic_muted: body.mic_muted.unwrap_or(false),
+                listening_mode: body
+                    .listening_mode
+                    .unwrap_or(rpc::VoiceListeningMode::WakeWord as i32),
+                sound_cues_enabled: body.sound_cues_enabled.unwrap_or(true),
+                full_duplex_active: true,
+                default_speed: body.default_speed.unwrap_or(1.0),
+                default_pitch: body.default_pitch.unwrap_or(0.0),
+                active_profile: "patrol_default".into(),
+            }))
+        }
+        async fn interrupt(
+            &self,
+            req: Request<rpc::VoiceInterruptRequest>,
+        ) -> Result<Response<rpc::VoiceInterruptReply>, Status> {
+            self.writes.fetch_add(1, Ordering::Relaxed);
+            let body = req.into_inner();
+            Ok(Response::new(rpc::VoiceInterruptReply {
+                accepted: true,
+                stopped_playback: body.stop_playback.unwrap_or(true),
+                cancelled_generation: body.cancel_generation.unwrap_or(true),
+                reason: body.reason,
+                interrupted_playback_id: "pb-mock-1".into(),
             }))
         }
         async fn list_profiles(
@@ -2714,6 +3644,27 @@ mod mock_server {
                 text_chars: body.text.chars().count() as u32,
                 message: "accepted".into(),
                 raw_json: "{}".into(),
+                playback_state: rpc::VoicePlaybackState::Queued as i32,
+                artifact_sha256: String::new(),
+                audio_bytes: 0,
+            }))
+        }
+        async fn synthesize(
+            &self,
+            req: Request<rpc::VoiceSpeakRequest>,
+        ) -> Result<Response<rpc::VoicePlayback>, Status> {
+            self.writes.fetch_add(1, Ordering::Relaxed);
+            let body = req.into_inner();
+            Ok(Response::new(rpc::VoicePlayback {
+                playback_id: "syn-mock-1".into(),
+                state: "ready".into(),
+                priority: body.priority,
+                text_chars: body.text.chars().count() as u32,
+                message: "ready".into(),
+                raw_json: "{}".into(),
+                playback_state: rpc::VoicePlaybackState::Ready as i32,
+                artifact_sha256: "deadbeef".into(),
+                audio_bytes: 12,
             }))
         }
         async fn playback_status(
@@ -2727,6 +3678,9 @@ mod mock_server {
                 text_chars: 6,
                 message: "done".into(),
                 raw_json: "{}".into(),
+                playback_state: rpc::VoicePlaybackState::Completed as i32,
+                artifact_sha256: String::new(),
+                audio_bytes: 0,
             }))
         }
         async fn cancel_playback(
@@ -2742,7 +3696,35 @@ mod mock_server {
                 text_chars: 0,
                 message: body.reason,
                 raw_json: "{}".into(),
+                playback_state: rpc::VoicePlaybackState::Cancelled as i32,
+                artifact_sha256: String::new(),
+                audio_bytes: 0,
             }))
+        }
+        async fn get_playback_audio(
+            &self,
+            _: Request<rpc::VoicePlaybackQuery>,
+        ) -> Result<Response<Self::GetPlaybackAudioStream>, Status> {
+            let (tx, rx) = mpsc::channel(4);
+            let _ = tx.try_send(Ok(rpc::VoiceAudioChunk {
+                seq: 0,
+                codec: rpc::VoiceAudioCodec::Wav as i32,
+                sample_rate_hz: 16_000,
+                channels: 1,
+                data: b"RIFF_MOCK".to_vec(),
+                is_last: false,
+                sha256: String::new(),
+            }));
+            let _ = tx.try_send(Ok(rpc::VoiceAudioChunk {
+                seq: 1,
+                codec: rpc::VoiceAudioCodec::Wav as i32,
+                sample_rate_hz: 16_000,
+                channels: 1,
+                data: b"WAV".to_vec(),
+                is_last: true,
+                sha256: "deadbeef".into(),
+            }));
+            Ok(Response::new(ReceiverStream::new(rx)))
         }
         async fn switch_component(
             &self,
@@ -2778,6 +3760,127 @@ mod mock_server {
                 turn_id: "turn-1".into(),
                 latency_ms: 42.5,
                 raw_json: "{}".into(),
+                spoken: body.speak_reply,
+                playback_id: if body.speak_reply {
+                    "pb-chat-1".into()
+                } else {
+                    String::new()
+                },
+            }))
+        }
+        async fn chat_stream(
+            &self,
+            req: Request<rpc::VoiceChatRequest>,
+        ) -> Result<Response<Self::ChatStreamStream>, Status> {
+            let body = req.into_inner();
+            let tid = if body.thread_id.is_empty() {
+                "conv-mock-1".into()
+            } else {
+                body.thread_id
+            };
+            let (tx, rx) = mpsc::channel(4);
+            let _ = tx.try_send(Ok(rpc::VoiceChatChunk {
+                seq: 0,
+                delta_text: "收到: ".into(),
+                is_final: false,
+                thread_id: tid.clone(),
+                turn_id: "turn-stream-1".into(),
+                playback_id: String::new(),
+                latency_ms: 10.0,
+            }));
+            let _ = tx.try_send(Ok(rpc::VoiceChatChunk {
+                seq: 1,
+                delta_text: body.text,
+                is_final: true,
+                thread_id: tid,
+                turn_id: "turn-stream-1".into(),
+                playback_id: if body.speak_reply {
+                    "pb-stream-1".into()
+                } else {
+                    String::new()
+                },
+                latency_ms: 25.0,
+            }));
+            Ok(Response::new(ReceiverStream::new(rx)))
+        }
+        async fn submit_voice_turn(
+            &self,
+            req: Request<rpc::VoiceTurnRequest>,
+        ) -> Result<Response<rpc::VoiceTurnReply>, Status> {
+            self.writes.fetch_add(1, Ordering::Relaxed);
+            let body = req.into_inner();
+            Ok(Response::new(rpc::VoiceTurnReply {
+                handled: true,
+                reason: "ok".into(),
+                reply_text: format!("执行指令: {}", body.text),
+                thread_id: body.thread_id,
+                raw_json: "{}".into(),
+            }))
+        }
+        async fn list_history(
+            &self,
+            req: Request<rpc::VoiceHistoryRequest>,
+        ) -> Result<Response<rpc::VoiceHistoryReply>, Status> {
+            let tid = req.into_inner().thread_id;
+            Ok(Response::new(rpc::VoiceHistoryReply {
+                thread_id: if tid.is_empty() {
+                    "conv-mock-1".into()
+                } else {
+                    tid
+                },
+                messages: vec![rpc::VoiceHistoryMessage {
+                    role: "user".into(),
+                    text: "你好".into(),
+                    thread_id: "conv-mock-1".into(),
+                    turn_id: "turn-1".into(),
+                    channel: "voice".into(),
+                    timestamp_ms: 1_700_000_000_000,
+                }],
+                total_count: 1,
+            }))
+        }
+        async fn clear_thread(
+            &self,
+            req: Request<rpc::VoiceClearThreadRequest>,
+        ) -> Result<Response<rpc::Receipt>, Status> {
+            Ok(Response::new(self.ok_receipt(
+                req.into_inner().command,
+                "voice_thread_cleared",
+            )))
+        }
+        async fn audio_stream(
+            &self,
+            request: Request<tonic::Streaming<rpc::VoiceAudioFrame>>,
+        ) -> Result<Response<Self::AudioStreamStream>, Status> {
+            let mut inbound = request.into_inner();
+            let (tx, rx) = mpsc::channel(16);
+            tokio::spawn(async move {
+                while let Ok(Some(frame)) = inbound.message().await {
+                    if !frame.data.is_empty() && tx.send(Ok(frame)).await.is_err() {
+                        break;
+                    }
+                }
+            });
+            Ok(Response::new(ReceiverStream::new(rx)))
+        }
+        async fn list_audio_devices(
+            &self,
+            _: Request<rpc::Empty>,
+        ) -> Result<Response<rpc::VoiceAudioDeviceList>, Status> {
+            Ok(Response::new(rpc::VoiceAudioDeviceList {
+                devices: vec![rpc::VoiceAudioDevice {
+                    device_id: "usb-mic-0".into(),
+                    name: "USB Array Mic".into(),
+                    direction: "duplex".into(),
+                    sample_rate_hz: 16_000,
+                    channels: 1,
+                    is_default: true,
+                    active: true,
+                }],
+                active_input: "usb-mic-0".into(),
+                active_output: "usb-mic-0".into(),
+                aec_active: true,
+                full_duplex_supported: true,
             }))
         }
     }
@@ -3377,6 +4480,181 @@ mod tests {
             assert_eq!(doso_robot_ping(robot), 0);
             assert_eq!(doso_robot_reconnect(robot), 0);
             assert_eq!(doso_robot_ping(robot), 0);
+
+            doso_robot_free(robot);
+            doso_test_mock_server_stop(mock);
+        }
+    }
+
+    #[test]
+    fn c_abi_voice_v2_streams_controls_and_audio_over_zenoh() {
+        unsafe {
+            let mut ep_buf = [0 as c_char; 128];
+            let mock = doso_test_mock_zenoh_server_start(ep_buf.as_mut_ptr(), ep_buf.len());
+            assert!(!mock.is_null());
+            let robot = doso_robot_connect(ep_buf.as_ptr(), ptr::null(), 5000);
+            assert!(!robot.is_null());
+
+            // Audio control get & patch
+            let mut ctrl = DosoVoiceAudioControl::default();
+            assert_eq!(doso_voice_get_audio_control(robot, &mut ctrl), 0);
+            assert!((ctrl.speaker_volume - 0.8).abs() < 1e-6);
+
+            let patch = DosoVoiceAudioControlPatch {
+                speaker_volume: 0.45,
+                has_speaker_volume: 1,
+                mic_muted: 1,
+                has_mic_muted: 1,
+                listening_mode: 4, // FULL_DUPLEX
+                has_listening_mode: 1,
+                ..Default::default()
+            };
+            assert_eq!(doso_voice_set_audio_control(robot, &patch, &mut ctrl), 0);
+            assert!((ctrl.speaker_volume - 0.45).abs() < 1e-6);
+            assert_eq!(ctrl.mic_muted, 1);
+            assert_eq!(ctrl.listening_mode, 4);
+
+            // Interrupt
+            assert_eq!(doso_voice_interrupt(robot, ptr::null(), 1, 1), 0);
+
+            // SpeakEx + Synthesize + DownloadAudio
+            let c_text = CString::new("语音测试").unwrap();
+            let sopts = DosoVoiceSpeakOptions {
+                speed: 1.2,
+                has_speed: 1,
+                interrupt_current: 1,
+                ..Default::default()
+            };
+            let mut pb_buf = [0 as c_char; 128];
+            assert_eq!(
+                doso_voice_speak_ex(
+                    robot,
+                    c_text.as_ptr(),
+                    &sopts,
+                    pb_buf.as_mut_ptr(),
+                    pb_buf.len()
+                ),
+                0
+            );
+            assert_eq!(
+                CStr::from_ptr(pb_buf.as_ptr()).to_str().unwrap(),
+                "pb-mock-1"
+            );
+
+            assert_eq!(
+                doso_voice_synthesize(
+                    robot,
+                    c_text.as_ptr(),
+                    &sopts,
+                    pb_buf.as_mut_ptr(),
+                    pb_buf.len()
+                ),
+                0
+            );
+            assert_eq!(
+                CStr::from_ptr(pb_buf.as_ptr()).to_str().unwrap(),
+                "syn-mock-1"
+            );
+            let mut wav = [0u8; 64];
+            let mut wav_len = 0usize;
+            assert_eq!(
+                doso_voice_download_audio(
+                    robot,
+                    pb_buf.as_ptr(),
+                    wav.as_mut_ptr(),
+                    wav.len(),
+                    &mut wav_len
+                ),
+                0
+            );
+            assert_eq!(&wav[..wav_len], b"RIFF_MOCKWAV");
+
+            // SubmitTurn + History + ClearThread + Devices
+            let mut jbuf = [0 as c_char; 4096];
+            assert_eq!(
+                doso_voice_submit_turn_json(
+                    robot,
+                    c_text.as_ptr(),
+                    ptr::null(),
+                    0,
+                    0,
+                    jbuf.as_mut_ptr(),
+                    jbuf.len()
+                ),
+                0
+            );
+            assert!(CStr::from_ptr(jbuf.as_ptr())
+                .to_str()
+                .unwrap()
+                .contains("\"handled\":true"));
+            assert_eq!(
+                doso_voice_history_json(robot, ptr::null(), 10, jbuf.as_mut_ptr(), jbuf.len()),
+                0
+            );
+            assert!(CStr::from_ptr(jbuf.as_ptr())
+                .to_str()
+                .unwrap()
+                .contains("\"total_count\":1"));
+            assert_eq!(doso_voice_clear_thread(robot, ptr::null()), 0);
+            assert_eq!(
+                doso_voice_devices_json(robot, jbuf.as_mut_ptr(), jbuf.len()),
+                0
+            );
+            assert!(CStr::from_ptr(jbuf.as_ptr())
+                .to_str()
+                .unwrap()
+                .contains("USB Array Mic"));
+
+            // Real-time Events + State stream
+            let ev_handle = doso_voice_events_start(robot, 1, 0, ptr::null());
+            assert!(!ev_handle.is_null());
+            let mut got_event = false;
+            let mut got_state = false;
+            for _ in 0..40 {
+                if !got_event
+                    && doso_voice_events_poll_json(ev_handle, jbuf.as_mut_ptr(), jbuf.len()) == 1
+                {
+                    let s = CStr::from_ptr(jbuf.as_ptr()).to_str().unwrap();
+                    assert!(s.contains("\"kind\":\"transcript\""));
+                    got_event = true;
+                }
+                if !got_state
+                    && doso_voice_events_latest_state_json(ev_handle, jbuf.as_mut_ptr(), jbuf.len())
+                        == 1
+                {
+                    let s = CStr::from_ptr(jbuf.as_ptr()).to_str().unwrap();
+                    assert!(s.contains("\"agent_state\":2"));
+                    got_state = true;
+                }
+                if got_event && got_state {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            assert!(got_event && got_state);
+            doso_voice_events_stop(ev_handle);
+
+            // Real-time Bidirectional AudioStream
+            let audio = doso_voice_audio_open(robot, 1, 1, 16_000, 1, ptr::null());
+            assert!(!audio.is_null());
+            let pcm = [10u8, 20, 30, 40, 50, 60];
+            assert_eq!(doso_voice_audio_push(audio, pcm.as_ptr(), pcm.len()), 0);
+            let mut out_pcm = [0u8; 64];
+            let mut out_len = 0usize;
+            let mut got_audio = false;
+            for _ in 0..40 {
+                if doso_voice_audio_poll(audio, out_pcm.as_mut_ptr(), out_pcm.len(), &mut out_len)
+                    == 1
+                {
+                    assert_eq!(&out_pcm[..out_len], &pcm);
+                    got_audio = true;
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            assert!(got_audio);
+            assert_eq!(doso_voice_audio_finish_utterance(audio), 0);
+            doso_voice_audio_close(audio);
 
             doso_robot_free(robot);
             doso_test_mock_server_stop(mock);

@@ -3,6 +3,52 @@ package doso.v1;
 
 import "common.proto";
 
+enum VoiceAgentState {
+  VOICE_AGENT_STATE_UNSPECIFIED = 0;
+  VOICE_AGENT_STATE_OFFLINE = 1;
+  VOICE_AGENT_STATE_IDLE = 2;
+  VOICE_AGENT_STATE_LISTENING = 3;
+  VOICE_AGENT_STATE_PROCESSING = 4;
+  VOICE_AGENT_STATE_SPEAKING = 5;
+  VOICE_AGENT_STATE_MUTED = 6;
+  VOICE_AGENT_STATE_INTERCOM = 7;
+}
+
+enum VoiceListeningMode {
+  VOICE_LISTENING_MODE_UNSPECIFIED = 0;
+  VOICE_LISTENING_MODE_DISABLED = 1;
+  VOICE_LISTENING_MODE_WAKE_WORD = 2;
+  VOICE_LISTENING_MODE_CONTINUOUS = 3;
+  VOICE_LISTENING_MODE_FULL_DUPLEX = 4;
+  VOICE_LISTENING_MODE_PUSH_TO_TALK = 5;
+}
+
+enum VoicePlaybackState {
+  VOICE_PLAYBACK_STATE_UNSPECIFIED = 0;
+  VOICE_PLAYBACK_STATE_QUEUED = 1;
+  VOICE_PLAYBACK_STATE_SYNTHESIZING = 2;
+  VOICE_PLAYBACK_STATE_PLAYING = 3;
+  VOICE_PLAYBACK_STATE_COMPLETED = 4;
+  VOICE_PLAYBACK_STATE_CANCELLED = 5;
+  VOICE_PLAYBACK_STATE_FAILED = 6;
+  VOICE_PLAYBACK_STATE_READY = 7;
+}
+
+enum VoiceAudioCodec {
+  VOICE_AUDIO_CODEC_UNSPECIFIED = 0;
+  VOICE_AUDIO_CODEC_PCM_S16LE = 1;
+  VOICE_AUDIO_CODEC_OPUS = 2;
+  VOICE_AUDIO_CODEC_WAV = 3;
+}
+
+enum VoiceAudioStreamMode {
+  VOICE_AUDIO_STREAM_MODE_UNSPECIFIED = 0;
+  VOICE_AUDIO_STREAM_MODE_INTERCOM_PLAY = 1;
+  VOICE_AUDIO_STREAM_MODE_MONITOR_MIC = 2;
+  VOICE_AUDIO_STREAM_MODE_REMOTE_INPUT = 3;
+  VOICE_AUDIO_STREAM_MODE_FULL_DUPLEX = 4;
+}
+
 message VoiceProfileInfo {
   string profile_id = 1;
   string label = 2;
@@ -22,6 +68,29 @@ message VoiceProfileList {
   string raw_json = 5;
 }
 
+message VoiceAudioControl {
+  double speaker_volume = 1;
+  bool speaker_muted = 2;
+  bool mic_muted = 3;
+  VoiceListeningMode listening_mode = 4;
+  bool sound_cues_enabled = 5;
+  bool full_duplex_active = 6;
+  double default_speed = 7;
+  double default_pitch = 8;
+  string active_profile = 9;
+}
+
+message VoiceSetAudioControlRequest {
+  Command command = 1;
+  optional double speaker_volume = 2;
+  optional bool speaker_muted = 3;
+  optional bool mic_muted = 4;
+  optional VoiceListeningMode listening_mode = 5;
+  optional bool sound_cues_enabled = 6;
+  optional double default_speed = 7;
+  optional double default_pitch = 8;
+}
+
 message VoiceSystemStatus {
   string status = 1;
   string service = 2;
@@ -31,6 +100,33 @@ message VoiceSystemStatus {
   string asr_provider = 6;
   string tts_provider = 7;
   string raw_json = 8;
+  VoiceAudioControl audio = 9;
+  VoiceAgentState agent_state = 10;
+}
+
+message VoiceRuntimeState {
+  VoiceAgentState agent_state = 1;
+  VoiceAudioControl audio = 2;
+  string active_playback_id = 3;
+  string active_turn_id = 4;
+  string active_thread_id = 5;
+  bool realtime_s2s_active = 6;
+  uint64 timestamp_ns = 7;
+}
+
+message VoiceInterruptRequest {
+  Command command = 1;
+  string reason = 2;
+  optional bool stop_playback = 3;
+  optional bool cancel_generation = 4;
+}
+
+message VoiceInterruptReply {
+  bool accepted = 1;
+  bool stopped_playback = 2;
+  bool cancelled_generation = 3;
+  string reason = 4;
+  string interrupted_playback_id = 5;
 }
 
 message VoiceSwitchProfileRequest {
@@ -47,6 +143,9 @@ message VoiceSpeakRequest {
   optional double speed = 6;
   optional double pitch = 7;
   optional double volume = 8;
+  bool interrupt_current = 9;
+  bool wait = 10;
+  uint32 ttl_s = 11;
 }
 
 message VoicePlaybackQuery {
@@ -66,6 +165,19 @@ message VoicePlayback {
   uint32 text_chars = 4;
   string message = 5;
   string raw_json = 6;
+  VoicePlaybackState playback_state = 7;
+  string artifact_sha256 = 8;
+  uint64 audio_bytes = 9;
+}
+
+message VoiceAudioChunk {
+  uint32 seq = 1;
+  VoiceAudioCodec codec = 2;
+  uint32 sample_rate_hz = 3;
+  uint32 channels = 4;
+  bytes data = 5;
+  bool is_last = 6;
+  string sha256 = 7;
 }
 
 message VoiceSwitchComponentRequest {
@@ -86,6 +198,7 @@ message VoiceChatRequest {
   string text = 2;
   string thread_id = 3;
   bool speak_reply = 4;
+  bool include_audio = 5;
 }
 
 message VoiceChatReply {
@@ -94,4 +207,150 @@ message VoiceChatReply {
   string turn_id = 3;
   double latency_ms = 4;
   string raw_json = 5;
+  bool spoken = 6;
+  string playback_id = 7;
+}
+
+message VoiceChatChunk {
+  uint32 seq = 1;
+  string delta_text = 2;
+  bool is_final = 3;
+  string thread_id = 4;
+  string turn_id = 5;
+  string playback_id = 6;
+  double latency_ms = 7;
+}
+
+message VoiceTurnRequest {
+  Command command = 1;
+  string text = 2;
+  string thread_id = 3;
+  bool speak_reply = 4;
+  double asr_confidence = 5;
+  bool risk_acknowledged = 6;
+  string reason = 7;
+}
+
+message VoiceTurnReply {
+  bool handled = 1;
+  string reason = 2;
+  string reply_text = 3;
+  string thread_id = 4;
+  string raw_json = 5;
+}
+
+message VoiceHistoryRequest {
+  string thread_id = 1;
+  uint32 limit = 2;
+}
+
+message VoiceHistoryMessage {
+  string role = 1;
+  string text = 2;
+  string thread_id = 3;
+  string turn_id = 4;
+  string channel = 5;
+  uint64 timestamp_ms = 6;
+}
+
+message VoiceHistoryReply {
+  string thread_id = 1;
+  repeated VoiceHistoryMessage messages = 2;
+  uint32 total_count = 3;
+}
+
+message VoiceClearThreadRequest {
+  Command command = 1;
+  string thread_id = 2;
+}
+
+message VoiceEventFilter {
+  bool include_partials = 1;
+  bool include_audio_levels = 2;
+  string thread_id = 3;
+}
+
+message VoiceWakeEvent {
+  string keyword = 1;
+  double confidence = 2;
+  string source = 3;
+}
+
+message VoiceVadEvent {
+  bool speech_active = 1;
+  float rms_db = 2;
+}
+
+message VoiceTranscriptEvent {
+  string text = 1;
+  bool is_final = 2;
+  double confidence = 3;
+  string language = 4;
+  string provider = 5;
+}
+
+message VoiceAssistantTextEvent {
+  string text = 1;
+  bool is_final = 2;
+  string provider = 3;
+  string model = 4;
+}
+
+message VoiceBargeInEvent {
+  string stage = 1;
+  string reason = 2;
+  bool playback_resumed = 3;
+}
+
+message VoiceErrorEvent {
+  string code = 1;
+  string message = 2;
+  string stage = 3;
+}
+
+message VoiceEvent {
+  uint64 seq = 1;
+  uint64 timestamp_ns = 2;
+  string voice_turn_id = 3;
+  string thread_id = 4;
+  oneof payload {
+    VoiceWakeEvent wake = 10;
+    VoiceVadEvent vad = 11;
+    VoiceTranscriptEvent transcript = 12;
+    VoiceAssistantTextEvent assistant = 13;
+    VoicePlayback playback = 14;
+    VoiceBargeInEvent barge_in = 15;
+    VoiceErrorEvent error = 16;
+  }
+}
+
+message VoiceAudioFrame {
+  uint32 seq = 1;
+  uint64 timestamp_us = 2;
+  VoiceAudioCodec codec = 3;
+  uint32 sample_rate_hz = 4;
+  uint32 channels = 5;
+  bytes data = 6;
+  bool end_of_utterance = 7;
+  VoiceAudioStreamMode mode = 8;
+  string thread_id = 9;
+  float rms_db = 10;
+}
+
+message VoiceAudioDevice {
+  string device_id = 1;
+  string name = 2;
+  string direction = 3;
+  uint32 sample_rate_hz = 4;
+  uint32 channels = 5;
+  bool is_default = 6;
+  bool active = 7;
+}
+
+message VoiceAudioDeviceList {
+  repeated VoiceAudioDevice devices = 1;
+  string active_input = 2;
+  string active_output = 3;
+  bool aec_active = 4;
+  bool full_duplex_supported = 5;
 }

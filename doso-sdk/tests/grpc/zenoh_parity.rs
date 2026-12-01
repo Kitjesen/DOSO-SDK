@@ -1,11 +1,19 @@
 use super::*;
 use std::collections::HashSet;
+use tokio::sync::mpsc;
+use tokio_stream::wrappers::ReceiverStream;
 
 #[derive(Clone, Default)]
 struct MockVoice;
 
 #[tonic::async_trait]
 impl rpc::voice_server::Voice for MockVoice {
+    type WatchStateStream = ReceiverStream<Result<rpc::VoiceRuntimeState, Status>>;
+    type WatchEventsStream = ReceiverStream<Result<rpc::VoiceEvent, Status>>;
+    type GetPlaybackAudioStream = ReceiverStream<Result<rpc::VoiceAudioChunk, Status>>;
+    type ChatStreamStream = ReceiverStream<Result<rpc::VoiceChatChunk, Status>>;
+    type AudioStreamStream = ReceiverStream<Result<rpc::VoiceAudioFrame, Status>>;
+
     async fn status(
         &self,
         request: Request<rpc::Empty>,
@@ -18,7 +26,94 @@ impl rpc::voice_server::Voice for MockVoice {
             status: "ready".into(),
             service: "askme".into(),
             active_profile: "default".into(),
+            agent_state: rpc::VoiceAgentState::Idle as i32,
             ..Default::default()
+        }))
+    }
+
+    async fn watch_state(
+        &self,
+        _: Request<rpc::Empty>,
+    ) -> Result<Response<Self::WatchStateStream>, Status> {
+        let (tx, rx) = mpsc::channel(4);
+        let _ = tx.try_send(Ok(rpc::VoiceRuntimeState {
+            agent_state: rpc::VoiceAgentState::Listening as i32,
+            active_thread_id: "thread-z".into(),
+            timestamp_ns: 123_456,
+            ..Default::default()
+        }));
+        Ok(Response::new(ReceiverStream::new(rx)))
+    }
+
+    async fn watch_events(
+        &self,
+        _: Request<rpc::VoiceEventFilter>,
+    ) -> Result<Response<Self::WatchEventsStream>, Status> {
+        let (tx, rx) = mpsc::channel(8);
+        let _ = tx.try_send(Ok(rpc::VoiceEvent {
+            seq: 1,
+            timestamp_ns: 1_000,
+            voice_turn_id: "vt-z-1".into(),
+            thread_id: "thread-z".into(),
+            payload: Some(rpc::voice_event::Payload::Transcript(
+                rpc::VoiceTranscriptEvent {
+                    text: "你好小算".into(),
+                    is_final: true,
+                    confidence: 0.99,
+                    language: "zh".into(),
+                    provider: "sherpa".into(),
+                },
+            )),
+        }));
+        Ok(Response::new(ReceiverStream::new(rx)))
+    }
+
+    async fn get_audio_control(
+        &self,
+        _: Request<rpc::Empty>,
+    ) -> Result<Response<rpc::VoiceAudioControl>, Status> {
+        Ok(Response::new(rpc::VoiceAudioControl {
+            speaker_volume: 0.75,
+            listening_mode: rpc::VoiceListeningMode::WakeWord as i32,
+            sound_cues_enabled: true,
+            full_duplex_active: true,
+            default_speed: 1.0,
+            active_profile: "default".into(),
+            ..Default::default()
+        }))
+    }
+
+    async fn set_audio_control(
+        &self,
+        req: Request<rpc::VoiceSetAudioControlRequest>,
+    ) -> Result<Response<rpc::VoiceAudioControl>, Status> {
+        let body = req.into_inner();
+        Ok(Response::new(rpc::VoiceAudioControl {
+            speaker_volume: body.speaker_volume.unwrap_or(0.75),
+            speaker_muted: body.speaker_muted.unwrap_or(false),
+            mic_muted: body.mic_muted.unwrap_or(false),
+            listening_mode: body
+                .listening_mode
+                .unwrap_or(rpc::VoiceListeningMode::WakeWord as i32),
+            sound_cues_enabled: body.sound_cues_enabled.unwrap_or(true),
+            full_duplex_active: true,
+            default_speed: body.default_speed.unwrap_or(1.0),
+            default_pitch: body.default_pitch.unwrap_or(0.0),
+            active_profile: "default".into(),
+        }))
+    }
+
+    async fn interrupt(
+        &self,
+        req: Request<rpc::VoiceInterruptRequest>,
+    ) -> Result<Response<rpc::VoiceInterruptReply>, Status> {
+        let body = req.into_inner();
+        Ok(Response::new(rpc::VoiceInterruptReply {
+            accepted: true,
+            stopped_playback: body.stop_playback.unwrap_or(true),
+            cancelled_generation: body.cancel_generation.unwrap_or(true),
+            reason: body.reason,
+            interrupted_playback_id: "pb-1".into(),
         }))
     }
 
@@ -48,6 +143,21 @@ impl rpc::voice_server::Voice for MockVoice {
         Ok(Response::new(rpc::VoicePlayback {
             playback_id: "pb-1".into(),
             state: "playing".into(),
+            playback_state: rpc::VoicePlaybackState::Playing as i32,
+            ..Default::default()
+        }))
+    }
+
+    async fn synthesize(
+        &self,
+        _: Request<rpc::VoiceSpeakRequest>,
+    ) -> Result<Response<rpc::VoicePlayback>, Status> {
+        Ok(Response::new(rpc::VoicePlayback {
+            playback_id: "syn-1".into(),
+            state: "ready".into(),
+            playback_state: rpc::VoicePlaybackState::Ready as i32,
+            artifact_sha256: "abc123".into(),
+            audio_bytes: 10,
             ..Default::default()
         }))
     }
@@ -64,6 +174,32 @@ impl rpc::voice_server::Voice for MockVoice {
         _: Request<rpc::VoicePlaybackCancelRequest>,
     ) -> Result<Response<rpc::VoicePlayback>, Status> {
         Ok(Response::new(rpc::VoicePlayback::default()))
+    }
+
+    async fn get_playback_audio(
+        &self,
+        _: Request<rpc::VoicePlaybackQuery>,
+    ) -> Result<Response<Self::GetPlaybackAudioStream>, Status> {
+        let (tx, rx) = mpsc::channel(4);
+        let _ = tx.try_send(Ok(rpc::VoiceAudioChunk {
+            seq: 0,
+            codec: rpc::VoiceAudioCodec::Wav as i32,
+            sample_rate_hz: 16_000,
+            channels: 1,
+            data: b"RIFF01".to_vec(),
+            is_last: false,
+            sha256: String::new(),
+        }));
+        let _ = tx.try_send(Ok(rpc::VoiceAudioChunk {
+            seq: 1,
+            codec: rpc::VoiceAudioCodec::Wav as i32,
+            sample_rate_hz: 16_000,
+            channels: 1,
+            data: b"DATA".to_vec(),
+            is_last: true,
+            sha256: "abc123".into(),
+        }));
+        Ok(Response::new(ReceiverStream::new(rx)))
     }
 
     async fn switch_component(
@@ -94,14 +230,124 @@ impl rpc::voice_server::Voice for MockVoice {
         &self,
         req: Request<rpc::VoiceChatRequest>,
     ) -> Result<Response<rpc::VoiceChatReply>, Status> {
-        let text = req.into_inner().text;
+        let body = req.into_inner();
+        let text = body.text;
         if text == "__sleep_slow__" {
             tokio::time::sleep(Duration::from_millis(2500)).await;
         }
         Ok(Response::new(rpc::VoiceChatReply {
             reply_text: format!("zenoh-echo:{text}"),
             thread_id: "thread-z".into(),
+            spoken: body.speak_reply,
             ..Default::default()
+        }))
+    }
+
+    async fn chat_stream(
+        &self,
+        req: Request<rpc::VoiceChatRequest>,
+    ) -> Result<Response<Self::ChatStreamStream>, Status> {
+        let body = req.into_inner();
+        let (tx, rx) = mpsc::channel(4);
+        let _ = tx.try_send(Ok(rpc::VoiceChatChunk {
+            seq: 0,
+            delta_text: "hello ".into(),
+            is_final: false,
+            thread_id: "thread-z".into(),
+            turn_id: "t-s-1".into(),
+            playback_id: String::new(),
+            latency_ms: 5.0,
+        }));
+        let _ = tx.try_send(Ok(rpc::VoiceChatChunk {
+            seq: 1,
+            delta_text: body.text,
+            is_final: true,
+            thread_id: "thread-z".into(),
+            turn_id: "t-s-1".into(),
+            playback_id: String::new(),
+            latency_ms: 12.0,
+        }));
+        Ok(Response::new(ReceiverStream::new(rx)))
+    }
+
+    async fn submit_voice_turn(
+        &self,
+        req: Request<rpc::VoiceTurnRequest>,
+    ) -> Result<Response<rpc::VoiceTurnReply>, Status> {
+        let body = req.into_inner();
+        Ok(Response::new(rpc::VoiceTurnReply {
+            handled: true,
+            reason: "dispatched".into(),
+            reply_text: format!("turn:{}", body.text),
+            thread_id: body.thread_id,
+            raw_json: "{}".into(),
+        }))
+    }
+
+    async fn list_history(
+        &self,
+        _: Request<rpc::VoiceHistoryRequest>,
+    ) -> Result<Response<rpc::VoiceHistoryReply>, Status> {
+        Ok(Response::new(rpc::VoiceHistoryReply {
+            thread_id: "thread-z".into(),
+            messages: vec![rpc::VoiceHistoryMessage {
+                role: "assistant".into(),
+                text: "你好".into(),
+                thread_id: "thread-z".into(),
+                turn_id: "t-1".into(),
+                channel: "voice".into(),
+                timestamp_ms: 1_700_000_000_000,
+            }],
+            total_count: 1,
+        }))
+    }
+
+    async fn clear_thread(
+        &self,
+        req: Request<rpc::VoiceClearThreadRequest>,
+    ) -> Result<Response<rpc::Receipt>, Status> {
+        Ok(Response::new(rpc::Receipt {
+            ok: true,
+            accepted: Some(true),
+            request_id: req.into_inner().command.unwrap().request_id,
+            ..Default::default()
+        }))
+    }
+
+    async fn audio_stream(
+        &self,
+        request: Request<tonic::Streaming<rpc::VoiceAudioFrame>>,
+    ) -> Result<Response<Self::AudioStreamStream>, Status> {
+        let mut inbound = request.into_inner();
+        let (tx, rx) = mpsc::channel(16);
+        tokio::spawn(async move {
+            while let Ok(Some(frame)) = inbound.message().await {
+                if !frame.data.is_empty() && tx.send(Ok(frame)).await.is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(Response::new(ReceiverStream::new(rx)))
+    }
+
+    async fn list_audio_devices(
+        &self,
+        _: Request<rpc::Empty>,
+    ) -> Result<Response<rpc::VoiceAudioDeviceList>, Status> {
+        Ok(Response::new(rpc::VoiceAudioDeviceList {
+            devices: vec![rpc::VoiceAudioDevice {
+                device_id: "mic0".into(),
+                name: "RDK Array Mic".into(),
+                direction: "duplex".into(),
+                sample_rate_hz: 16_000,
+                channels: 1,
+                is_default: true,
+                active: true,
+            }],
+            active_input: "mic0".into(),
+            active_output: "mic0".into(),
+            aec_active: true,
+            full_duplex_supported: true,
         }))
     }
 }
@@ -1361,4 +1607,230 @@ fn zenoh_runtime_shutdown_with_active_bidi_and_streams_never_aborts() {
 
 async fn futures_pending() {
     std::future::pending::<()>().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn zenoh_router_federates_independent_voice_service_and_all_v2_rpcs() {
+    use doso_sdk::{
+        VoiceAudioCodec, VoiceAudioControlPatch, VoiceAudioStreamMode, VoiceEventFilter,
+        VoiceListeningMode, VoiceSpeakOptions, VoiceTurnOptions,
+    };
+
+    let port = free_loopback_port();
+    let prefix = "doso/fed_voice";
+
+    // 1. Primary robot Zenoh router owning ONLY non-voice domains (just like `doso-brainstem`).
+    let main_svc = Service::default();
+    let mut main_builder = tonic::service::Routes::builder();
+    main_builder
+        .add_service(rpc::system_server::SystemServer::new(main_svc.clone()))
+        .add_service(rpc::motion_server::MotionServer::new(main_svc.clone()))
+        .add_service(rpc::observations_server::ObservationsServer::new(
+            main_svc.clone(),
+        ));
+    let (main_tx, main_rx) = oneshot::channel();
+    let mut main_server = doso_zenoh::spawn_zenoh_server(
+        doso_zenoh::ZenohServerConfig {
+            listen: vec![format!("tcp/127.0.0.1:{port}")],
+            prefix: prefix.to_owned(),
+            router_mode: true,
+            owned_domains: Some(
+                doso_zenoh::NON_VOICE_DOMAINS
+                    .iter()
+                    .map(|d| (*d).to_owned())
+                    .collect(),
+            ),
+            api_key: Some("test-only-key".into()),
+            ..Default::default()
+        },
+        main_builder.routes(),
+        HashSet::new(),
+        main_rx,
+    )
+    .await
+    .unwrap();
+
+    // Watch `{prefix}/liveliness/voice` on the main router.
+    let voice_alive = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let watcher = doso_zenoh::LivelinessFlag::watch(
+        main_server.session.session(),
+        doso_zenoh::topic_liveliness_voice(prefix),
+        Arc::clone(&voice_alive),
+    )
+    .await
+    .unwrap();
+    main_server.attach_liveliness(watcher);
+    assert!(!voice_alive.load(Ordering::Acquire));
+
+    // 2. Independent Voice process connects to the SAME Zenoh router (`tcp/127.0.0.1:{port}`)
+    //    owning ONLY `"voice"` + declaring `{prefix}/liveliness/voice`.
+    let mut voice_builder = tonic::service::Routes::builder();
+    voice_builder.add_service(rpc::voice_server::VoiceServer::new(MockVoice));
+    let (voice_tx, voice_rx) = oneshot::channel();
+    let voice_server = doso_zenoh::spawn_zenoh_server(
+        doso_zenoh::ZenohServerConfig {
+            listen: Vec::new(),
+            connect: vec![format!("tcp/127.0.0.1:{port}")],
+            prefix: prefix.to_owned(),
+            router_mode: false,
+            owned_domains: Some(vec!["voice".to_owned()]),
+            liveliness_tokens: vec![doso_zenoh::topic_liveliness_voice(prefix)],
+            api_key: Some("test-only-key".into()),
+            ..Default::default()
+        },
+        voice_builder.routes(),
+        HashSet::new(),
+        voice_rx,
+    )
+    .await
+    .unwrap();
+
+    // Wait briefly for liveliness token propagation.
+    for _ in 0..160 {
+        if voice_alive.load(Ordering::Acquire) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(
+        voice_alive.load(Ordering::Acquire),
+        "Zenoh liveliness must mark voice alive when AskMe attaches"
+    );
+
+    // 3. SDK client connects ONLY to the single robot router endpoint.
+    let mut cfg = Config::zenoh(format!("zenoh://127.0.0.1:{port}/fed_voice"));
+    cfg.api_key = Some("test-only-key".into());
+    cfg.timeout = Duration::from_secs(5);
+    let client = DosoClient::with_config(cfg).await.unwrap();
+
+    // Motion RPC -> routed to main router.
+    assert_eq!(client.system().ping().await.unwrap().status, "ok");
+
+    // Voice Unary RPCs -> routed through Zenoh router directly to independent Voice session!
+    assert_eq!(client.voice().status().await.unwrap().service, "askme");
+    let ctrl = client
+        .voice()
+        .set_audio_control(
+            VoiceAudioControlPatch::new()
+                .speaker_volume(0.6)
+                .mic_muted(true)
+                .listening_mode(VoiceListeningMode::FullDuplex),
+            None,
+        )
+        .await
+        .unwrap();
+    assert!((ctrl.speaker_volume - 0.6).abs() < 1e-6);
+    assert!(ctrl.mic_muted);
+    assert_eq!(ctrl.listening_mode, VoiceListeningMode::FullDuplex as i32);
+
+    let intr = client
+        .voice()
+        .interrupt(Some("barge_in"), None)
+        .await
+        .unwrap();
+    assert!(intr.accepted && intr.stopped_playback && intr.cancelled_generation);
+
+    // Synthesize + MultiReplyQuery audio download over Zenoh
+    let syn = client
+        .voice()
+        .synthesize("合成测试", VoiceSpeakOptions::new().speed(1.1), None)
+        .await
+        .unwrap();
+    assert_eq!(syn.playback_id, "syn-1");
+    let wav = client
+        .voice()
+        .download_playback_audio("syn-1")
+        .await
+        .unwrap();
+    assert_eq!(wav, b"RIFF01DATA");
+
+    // Server streams: WatchState, WatchEvents, ChatStream
+    let mut state_stream = client.voice().watch_state().await.unwrap();
+    let st = state_stream.message().await.unwrap().unwrap();
+    assert_eq!(st.agent_state, rpc::VoiceAgentState::Listening as i32);
+
+    let mut ev_stream = client
+        .voice()
+        .watch_events(VoiceEventFilter {
+            include_partials: true,
+            include_audio_levels: false,
+            thread_id: String::new(),
+        })
+        .await
+        .unwrap();
+    let ev = ev_stream.message().await.unwrap().unwrap();
+    assert_eq!(ev.seq, 1);
+
+    let mut chat_stream = client
+        .voice()
+        .chat_stream("world", Some("thread-z"), false, None)
+        .await
+        .unwrap();
+    let mut joined = String::new();
+    while let Some(chunk) = chat_stream.message().await.unwrap() {
+        joined.push_str(&chunk.delta_text);
+        if chunk.is_final {
+            break;
+        }
+    }
+    assert_eq!(joined, "hello world");
+
+    // SubmitVoiceTurn, ListHistory, ClearThread, ListAudioDevices
+    let turn = client
+        .voice()
+        .submit_voice_turn(VoiceTurnOptions::new("暂停巡检"), None)
+        .await
+        .unwrap();
+    assert!(turn.handled);
+    let hist = client
+        .voice()
+        .list_history(Some("thread-z"), 10)
+        .await
+        .unwrap();
+    assert_eq!(hist.total_count, 1);
+    client
+        .voice()
+        .clear_thread(Some("thread-z"), None)
+        .await
+        .unwrap();
+    let devs = client.voice().list_audio_devices().await.unwrap();
+    assert!(devs.full_duplex_supported && devs.devices.len() == 1);
+
+    // Bidirectional real-time AudioStream over Zenoh Express+Drop!
+    let mut audio = client
+        .voice()
+        .open_audio_stream(
+            VoiceAudioStreamMode::IntercomPlay,
+            VoiceAudioCodec::PcmS16le,
+            16_000,
+            1,
+            None,
+        )
+        .await
+        .unwrap();
+    audio.send_audio(vec![1, 2, 3, 4, 5, 6]).await.unwrap();
+    let echoed = tokio::time::timeout(Duration::from_secs(2), audio.next_frame())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(echoed.data, vec![1, 2, 3, 4, 5, 6]);
+    drop(audio);
+
+    // 4. Shut down Voice service -> liveliness must flip back to false!
+    let _ = voice_tx.send(());
+    let _ = voice_server.task.await;
+    for _ in 0..160 {
+        if !voice_alive.load(Ordering::Acquire) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(
+        !voice_alive.load(Ordering::Acquire),
+        "Zenoh liveliness must clear when AskMe disconnects"
+    );
+
+    let _ = main_tx.send(());
+    let _ = main_server.task.await;
 }

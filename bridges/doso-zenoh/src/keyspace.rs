@@ -14,6 +14,12 @@
 //!   - `{prefix}/system/faults`
 //!   - `{prefix}/tasks/run`
 //!   - `{prefix}/tasks/inspection`
+//! - Voice real-time streams & bidirectional audio:
+//!   - `{prefix}/voice/state`
+//!   - `{prefix}/voice/events`
+//!   - `{prefix}/voice/chat/s/{sid}`
+//!   - `{prefix}/voice/audio/{sid}/{cmd|reply|close}`
+//!   - `{prefix}/liveliness/voice`
 //! - Bidirectional real-time control sessions:
 //!   - `{prefix}/motion/teleop/{sid}/{cmd|reply|close}`
 //!   - `{prefix}/motion/external/{sid}/{cmd|reply|close}`
@@ -27,6 +33,18 @@ use anyhow::{bail, Result};
 
 pub const DEFAULT_PREFIX: &str = "doso/default";
 pub const DEFAULT_ZENOH_PORT: u16 = 7447;
+
+/// Canonical non-voice domains owned by `doso-brainstem` when Voice (`AskMe`) attaches
+/// natively to the onboard Zenoh router on `{prefix}/rpc/voice/**`.
+pub const NON_VOICE_DOMAINS: &[&str] = &[
+    "system",
+    "motion",
+    "observations",
+    "localization",
+    "maps",
+    "navigation",
+    "tasks",
+];
 
 /// Parsed Zenoh connection specification accepted by `RobotClient::connect`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -375,7 +393,7 @@ impl RpcKind {
                 *realtime
                     || matches!(
                         *topic_suffix,
-                        "obs/camera/frame" | "obs/camera/sample" | "obs/cloud"
+                        "obs/camera/frame" | "obs/camera/sample" | "obs/cloud" | "voice/events"
                     )
             }
             _ => false,
@@ -495,9 +513,22 @@ pub fn classify_grpc_path(path: &str) -> RpcKind {
             topic_suffix: "tasks/inspection",
             realtime: false,
         },
+        // Voice state, event, and streaming chat subscriptions
+        "/doso.v1.Voice/WatchState" => RpcKind::ServerStream {
+            topic_suffix: "voice/state",
+            realtime: false,
+        },
+        "/doso.v1.Voice/WatchEvents" => RpcKind::ServerStream {
+            topic_suffix: "voice/events",
+            realtime: false,
+        },
+        "/doso.v1.Voice/ChatStream" => RpcKind::ServerStream {
+            topic_suffix: "voice/chat",
+            realtime: false,
+        },
         // Multi-reply ordered chunk download over Zenoh Query
-        "/doso.v1.Maps/PointCloud" => RpcKind::MultiReplyQuery,
-        // Bidirectional real-time control loops
+        "/doso.v1.Maps/PointCloud" | "/doso.v1.Voice/GetPlaybackAudio" => RpcKind::MultiReplyQuery,
+        // Bidirectional real-time control & audio loops
         "/doso.v1.Motion/Teleop" => RpcKind::BidiStream {
             channel: "motion/teleop",
             realtime: true,
@@ -506,12 +537,17 @@ pub fn classify_grpc_path(path: &str) -> RpcKind {
             channel: "motion/external",
             realtime: true,
         },
-        // All remaining 95+ unary RPCs across all 8 domains
+        "/doso.v1.Voice/AudioStream" => RpcKind::BidiStream {
+            channel: "voice/audio",
+            realtime: true,
+        },
+        // All remaining unary RPCs across all 8 domains
         _ => RpcKind::Unary,
     }
 }
 
-/// Topic keys used by direct publishers (e.g. 200Hz brainstem telemetry) and subscribers.
+/// Topic keys used by direct publishers (e.g. 200Hz brainstem telemetry, native AskMe voice)
+/// and subscribers.
 pub fn topic_imu(prefix: &str) -> String {
     format!("{prefix}/obs/imu")
 }
@@ -526,6 +562,22 @@ pub fn topic_body_state(prefix: &str) -> String {
 
 pub fn topic_control_state(prefix: &str) -> String {
     format!("{prefix}/motion/control_state")
+}
+
+pub fn topic_voice_state(prefix: &str) -> String {
+    format!("{prefix}/voice/state")
+}
+
+pub fn topic_voice_events(prefix: &str) -> String {
+    format!("{prefix}/voice/events")
+}
+
+pub fn topic_liveliness_voice(prefix: &str) -> String {
+    format!("{prefix}/liveliness/voice")
+}
+
+pub fn domain_rpc_wildcard(prefix: &str, domain: &str) -> String {
+    format!("{prefix}/rpc/{domain}/**")
 }
 
 /// Per-session stream key for server-streaming relays where the server routes per-request streams.

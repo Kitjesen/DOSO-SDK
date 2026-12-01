@@ -14,12 +14,14 @@ pub mod server;
 #[cfg(feature = "client")]
 pub use client::{build_client_config, ZenohChannel};
 pub use keyspace::{
-    classify_grpc_path, normalize_prefix, rpc_key, topic_body_state, topic_control_state,
-    topic_imu, topic_joints, RpcKind, ZenohEndpoint, DEFAULT_PREFIX, DEFAULT_ZENOH_PORT,
+    classify_grpc_path, domain_rpc_wildcard, normalize_prefix, rpc_key, topic_body_state,
+    topic_control_state, topic_imu, topic_joints, topic_liveliness_voice, topic_voice_events,
+    topic_voice_state, RpcKind, ZenohEndpoint, DEFAULT_PREFIX, DEFAULT_ZENOH_PORT,
+    NON_VOICE_DOMAINS,
 };
 #[cfg(feature = "server")]
 pub use server::{
-    build_server_config, spawn_zenoh_server, ZenohServerConfig, ZenohServerHandle,
+    build_server_config, spawn_zenoh_server, LivelinessFlag, ZenohServerConfig, ZenohServerHandle,
     ZenohTelemetryPublisher,
 };
 pub use zenoh;

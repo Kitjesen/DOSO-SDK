@@ -6,7 +6,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from doso_sdk import DosoClient, DosoError, JointCmd, RobotClient, SpeedMode
+from doso_sdk import (
+    DosoClient,
+    DosoError,
+    JointCmd,
+    RobotClient,
+    SpeedMode,
+    VoiceAudioCodec,
+    VoiceAudioStreamMode,
+    VoiceListeningMode,
+)
 from doso_sdk.client import _lib
 
 
@@ -212,7 +221,62 @@ class PythonSdkTest(unittest.TestCase):
                     self.assertTrue(state.remote_active)
                     self.assertEqual(state.remote_buttons, 3)
 
-                self.assertEqual(robot.voice().chat("你好").reply_text, "收到: 你好")
+                chat_rep = robot.voice().chat("你好", speak_reply=True)
+                self.assertEqual(chat_rep.reply_text, "收到: 你好")
+                self.assertTrue(chat_rep.spoken)
+
+                vctrl0 = robot.voice().audio_control()
+                self.assertAlmostEqual(vctrl0.speaker_volume, 0.8, places=5)
+                vctrl1 = robot.voice().set_audio_control(
+                    speaker_volume=0.55,
+                    mic_muted=True,
+                    listening_mode=VoiceListeningMode.FULL_DUPLEX,
+                )
+                self.assertAlmostEqual(vctrl1.speaker_volume, 0.55, places=5)
+                self.assertTrue(vctrl1.mic_muted)
+                self.assertEqual(vctrl1.listening_mode, VoiceListeningMode.FULL_DUPLEX)
+                robot.voice().interrupt("py_smoke")
+
+                syn_id = robot.voice().synthesize("合成音频", speed=1.1)
+                self.assertEqual(syn_id, "syn-mock-1")
+                self.assertEqual(robot.voice().download_audio(syn_id), b"RIFF_MOCKWAV")
+
+                turn = robot.voice().submit_voice_turn("暂停任务")
+                self.assertTrue(turn.handled)
+                hist = robot.voice().history(limit=10)
+                self.assertEqual(len(hist), 1)
+                robot.voice().clear_thread()
+                devs = robot.voice().list_audio_devices()
+                self.assertEqual(len(devs), 1)
+                self.assertEqual(devs[0].device_id, "usb-mic-0")
+
+                with robot.voice().start_events(include_partials=True) as evs:
+                    got_ev = None
+                    got_st = None
+                    for _ in range(50):
+                        if got_ev is None:
+                            got_ev = evs.poll()
+                        if got_st is None:
+                            got_st = evs.latest_state()
+                        if got_ev is not None and got_st is not None:
+                            break
+                        time.sleep(0.015)
+                    self.assertIsNotNone(got_ev)
+                    self.assertEqual(got_ev["kind"], "transcript")
+                    self.assertIsNotNone(got_st)
+
+                with robot.voice().open_audio_stream(
+                    VoiceAudioStreamMode.INTERCOM_PLAY, codec=VoiceAudioCodec.PCM_S16LE
+                ) as aud:
+                    aud.push(b"\x01\x02\x03\x04")
+                    echoed = None
+                    for _ in range(50):
+                        echoed = aud.poll()
+                        if echoed is not None:
+                            break
+                        time.sleep(0.015)
+                    self.assertEqual(echoed, b"\x01\x02\x03\x04")
+                    aud.finish_utterance()
         finally:
             lib.doso_test_mock_server_stop(mock)
 

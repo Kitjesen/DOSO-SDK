@@ -350,13 +350,16 @@ pub fn format_grpc_timeout(ms: u64) -> String {
     format!("{hours}H")
 }
 
-/// Lightweight Protobuf wire-tag scanner to classify continuous high-rate setpoint frames
-/// (`TeleopRequest.velocity` field 4; `ExternalControlRequest.frame` field 7) separately from
-/// reliable lifecycle transitions (`Input`/`Claim`/`Hold`/`Close`/`Enter`/`Enable`/`Heartbeat`/`Disable`).
+/// Lightweight Protobuf wire-tag scanner to classify continuous high-rate setpoint/audio frames
+/// (`TeleopRequest.velocity` field 4; `ExternalControlRequest.frame` field 7;
+/// `VoiceAudioFrame.data` field 6) separately from reliable lifecycle transitions
+/// (`Input`/`Claim`/`Hold`/`Close`/`Enter`/`Enable`/`Heartbeat`/`Disable` or
+/// `VoiceAudioFrame.mode` / `end_of_utterance`).
 pub fn is_high_rate_bidi_setpoint(channel: &str, raw_proto: &[u8]) -> bool {
     let (setpoint_field, lifecycle_fields): (u32, &[u32]) = match channel {
         "motion/teleop" => (4, &[3, 5, 6, 8]),
         "motion/external" => (7, &[4, 5, 6, 8, 9]),
+        "voice/audio" => (6, &[7, 8]),
         _ => return false,
     };
 

@@ -216,11 +216,30 @@ class FfiApi {
   decltype(&doso_voice_profiles_json) voice_profiles_json{};
   decltype(&doso_voice_switch_profile) voice_switch_profile{};
   decltype(&doso_voice_speak) voice_speak{};
+  decltype(&doso_voice_speak_ex) voice_speak_ex{};
+  decltype(&doso_voice_synthesize) voice_synthesize{};
+  decltype(&doso_voice_download_audio) voice_download_audio{};
   decltype(&doso_voice_playback_status_json) voice_playback_status_json{};
   decltype(&doso_voice_cancel_playback) voice_cancel_playback{};
+  decltype(&doso_voice_get_audio_control) voice_get_audio_control{};
+  decltype(&doso_voice_set_audio_control) voice_set_audio_control{};
+  decltype(&doso_voice_interrupt) voice_interrupt{};
   decltype(&doso_voice_switch_component) voice_switch_component{};
   decltype(&doso_voice_update_prompt) voice_update_prompt{};
   decltype(&doso_voice_chat_json) voice_chat_json{};
+  decltype(&doso_voice_submit_turn_json) voice_submit_turn_json{};
+  decltype(&doso_voice_history_json) voice_history_json{};
+  decltype(&doso_voice_clear_thread) voice_clear_thread{};
+  decltype(&doso_voice_devices_json) voice_devices_json{};
+  decltype(&doso_voice_events_start) voice_events_start{};
+  decltype(&doso_voice_events_poll_json) voice_events_poll_json{};
+  decltype(&doso_voice_events_latest_state_json) voice_events_latest_state_json{};
+  decltype(&doso_voice_events_stop) voice_events_stop{};
+  decltype(&doso_voice_audio_open) voice_audio_open{};
+  decltype(&doso_voice_audio_push) voice_audio_push{};
+  decltype(&doso_voice_audio_finish_utterance) voice_audio_finish_utterance{};
+  decltype(&doso_voice_audio_poll) voice_audio_poll{};
+  decltype(&doso_voice_audio_close) voice_audio_close{};
 
   [[noreturn]] void throw_last(const char* fallback) const {
     char buf[512]{};
@@ -394,11 +413,30 @@ class FfiApi {
     load(voice_profiles_json, "doso_voice_profiles_json");
     load(voice_switch_profile, "doso_voice_switch_profile");
     load(voice_speak, "doso_voice_speak");
+    load(voice_speak_ex, "doso_voice_speak_ex");
+    load(voice_synthesize, "doso_voice_synthesize");
+    load(voice_download_audio, "doso_voice_download_audio");
     load(voice_playback_status_json, "doso_voice_playback_status_json");
     load(voice_cancel_playback, "doso_voice_cancel_playback");
+    load(voice_get_audio_control, "doso_voice_get_audio_control");
+    load(voice_set_audio_control, "doso_voice_set_audio_control");
+    load(voice_interrupt, "doso_voice_interrupt");
     load(voice_switch_component, "doso_voice_switch_component");
     load(voice_update_prompt, "doso_voice_update_prompt");
     load(voice_chat_json, "doso_voice_chat_json");
+    load(voice_submit_turn_json, "doso_voice_submit_turn_json");
+    load(voice_history_json, "doso_voice_history_json");
+    load(voice_clear_thread, "doso_voice_clear_thread");
+    load(voice_devices_json, "doso_voice_devices_json");
+    load(voice_events_start, "doso_voice_events_start");
+    load(voice_events_poll_json, "doso_voice_events_poll_json");
+    load(voice_events_latest_state_json, "doso_voice_events_latest_state_json");
+    load(voice_events_stop, "doso_voice_events_stop");
+    load(voice_audio_open, "doso_voice_audio_open");
+    load(voice_audio_push, "doso_voice_audio_push");
+    load(voice_audio_finish_utterance, "doso_voice_audio_finish_utterance");
+    load(voice_audio_poll, "doso_voice_audio_poll");
+    load(voice_audio_close, "doso_voice_audio_close");
   }
 };
 
@@ -827,6 +865,119 @@ class NavigationClient {
   const DosoRobot* robot_;
 };
 
+struct VoiceAudioControl {
+  double speaker_volume{1.0};
+  double default_speed{1.0};
+  double default_pitch{0.0};
+  int32_t listening_mode{0};
+  bool speaker_muted{false};
+  bool mic_muted{false};
+  bool sound_cues_enabled{true};
+  bool full_duplex_active{false};
+};
+
+class VoiceEventsStream {
+ public:
+  ~VoiceEventsStream() { stop(); }
+  VoiceEventsStream(const VoiceEventsStream&) = delete;
+  VoiceEventsStream& operator=(const VoiceEventsStream&) = delete;
+  VoiceEventsStream(VoiceEventsStream&& other) noexcept
+      : handle_(std::exchange(other.handle_, nullptr)) {}
+  VoiceEventsStream& operator=(VoiceEventsStream&& other) noexcept {
+    if (this != &other) {
+      stop();
+      handle_ = std::exchange(other.handle_, nullptr);
+    }
+    return *this;
+  }
+
+  // Returns true when an event JSON string was popped, false when queue is empty.
+  bool poll_json(std::string& out_json) {
+    char buf[8192]{};
+    const int32_t rc =
+        detail::FfiApi::instance().voice_events_poll_json(handle_, buf, sizeof(buf));
+    if (rc == 1) {
+      out_json.assign(buf);
+      return true;
+    }
+    return false;
+  }
+
+  bool latest_state_json(std::string& out_json) const {
+    char buf[4096]{};
+    const int32_t rc =
+        detail::FfiApi::instance().voice_events_latest_state_json(handle_, buf, sizeof(buf));
+    if (rc == 1) {
+      out_json.assign(buf);
+      return true;
+    }
+    return false;
+  }
+
+  void stop() noexcept {
+    if (handle_) {
+      detail::FfiApi::instance().voice_events_stop(handle_);
+      handle_ = nullptr;
+    }
+  }
+
+ private:
+  friend class VoiceClient;
+  explicit VoiceEventsStream(DosoVoiceEvents* handle) : handle_(handle) {}
+  DosoVoiceEvents* handle_{nullptr};
+};
+
+class VoiceAudioSession {
+ public:
+  ~VoiceAudioSession() { close(); }
+  VoiceAudioSession(const VoiceAudioSession&) = delete;
+  VoiceAudioSession& operator=(const VoiceAudioSession&) = delete;
+  VoiceAudioSession(VoiceAudioSession&& other) noexcept
+      : handle_(std::exchange(other.handle_, nullptr)) {}
+  VoiceAudioSession& operator=(VoiceAudioSession&& other) noexcept {
+    if (this != &other) {
+      close();
+      handle_ = std::exchange(other.handle_, nullptr);
+    }
+    return *this;
+  }
+
+  void push(const uint8_t* data, size_t len) {
+    detail::check(detail::FfiApi::instance().voice_audio_push(handle_, data, len),
+                  "voice audio push failed");
+  }
+
+  void finish_utterance() {
+    detail::check(detail::FfiApi::instance().voice_audio_finish_utterance(handle_),
+                  "voice audio finish_utterance failed");
+  }
+
+  bool poll(std::vector<uint8_t>& out_frame, size_t max_bytes = 65536) {
+    out_frame.resize(max_bytes);
+    size_t out_len = 0;
+    const int32_t rc = detail::FfiApi::instance().voice_audio_poll(handle_, out_frame.data(),
+                                                                   out_frame.size(), &out_len);
+    if (rc == 1) {
+      out_frame.resize(out_len);
+      return true;
+    }
+    out_frame.clear();
+    return false;
+  }
+
+  void close() noexcept {
+    if (handle_) {
+      detail::FfiApi::instance().voice_audio_close(handle_);
+      handle_ = nullptr;
+    }
+  }
+
+ private:
+  friend class VoiceClient;
+  explicit VoiceAudioSession(DosoVoiceAudio* handle) : handle_(handle) {}
+  DosoVoiceAudio* handle_{nullptr};
+};
+
 class VoiceClient {
  public:
   std::string status_json() const {
@@ -856,6 +1007,31 @@ class VoiceClient {
                   "voice speak failed");
     return std::string(pb_buf);
   }
+  std::string speak_ex(const std::string& text, const DosoVoiceSpeakOptions& opts) const {
+    char pb_buf[128]{};
+    detail::check(detail::FfiApi::instance().voice_speak_ex(robot_, text.c_str(), &opts, pb_buf,
+                                                            sizeof(pb_buf)),
+                  "voice speak_ex failed");
+    return std::string(pb_buf);
+  }
+  std::string synthesize(const std::string& text,
+                         const DosoVoiceSpeakOptions* opts = nullptr) const {
+    char pb_buf[128]{};
+    detail::check(detail::FfiApi::instance().voice_synthesize(robot_, text.c_str(), opts, pb_buf,
+                                                              sizeof(pb_buf)),
+                  "voice synthesize failed");
+    return std::string(pb_buf);
+  }
+  std::vector<uint8_t> download_audio(const std::string& playback_id,
+                                      size_t max_bytes = 4 * 1024 * 1024) const {
+    std::vector<uint8_t> buf(max_bytes);
+    size_t out_len = 0;
+    detail::check(detail::FfiApi::instance().voice_download_audio(robot_, playback_id.c_str(),
+                                                                  buf.data(), buf.size(), &out_len),
+                  "voice download_audio failed");
+    buf.resize(out_len);
+    return buf;
+  }
   std::string playback_status_json(const std::string& playback_id) const {
     char buf[4096]{};
     detail::check(detail::FfiApi::instance().voice_playback_status_json(
@@ -868,6 +1044,28 @@ class VoiceClient {
     detail::check(detail::FfiApi::instance().voice_cancel_playback(
                       robot_, playback_id.c_str(), reason.c_str()),
                   "voice cancel_playback failed");
+  }
+  VoiceAudioControl audio_control() const {
+    DosoVoiceAudioControl raw{};
+    detail::check(detail::FfiApi::instance().voice_get_audio_control(robot_, &raw),
+                  "voice get_audio_control failed");
+    return {raw.speaker_volume,        raw.default_speed,          raw.default_pitch,
+            raw.listening_mode,        raw.speaker_muted != 0,     raw.mic_muted != 0,
+            raw.sound_cues_enabled != 0, raw.full_duplex_active != 0};
+  }
+  VoiceAudioControl set_audio_control(const DosoVoiceAudioControlPatch& patch) const {
+    DosoVoiceAudioControl raw{};
+    detail::check(detail::FfiApi::instance().voice_set_audio_control(robot_, &patch, &raw),
+                  "voice set_audio_control failed");
+    return {raw.speaker_volume,        raw.default_speed,          raw.default_pitch,
+            raw.listening_mode,        raw.speaker_muted != 0,     raw.mic_muted != 0,
+            raw.sound_cues_enabled != 0, raw.full_duplex_active != 0};
+  }
+  void interrupt(const std::string& reason = "operator_interrupt", bool stop_playback = true,
+                 bool cancel_generation = true) const {
+    detail::check(detail::FfiApi::instance().voice_interrupt(
+                      robot_, reason.c_str(), stop_playback ? 1 : 0, cancel_generation ? 1 : 0),
+                  "voice interrupt failed");
   }
   void switch_component(const std::string& component, const std::string& provider,
                         const std::string& model = "", bool validate = false) const {
@@ -888,6 +1086,52 @@ class VoiceClient {
                       speak_reply ? 1 : 0, buf, sizeof(buf)),
                   "voice chat failed");
     return std::string(buf);
+  }
+  std::string submit_turn_json(const std::string& text, const std::string& thread_id = "",
+                               bool speak_reply = false, bool risk_acknowledged = false) const {
+    char buf[8192]{};
+    detail::check(detail::FfiApi::instance().voice_submit_turn_json(
+                      robot_, text.c_str(), thread_id.empty() ? nullptr : thread_id.c_str(),
+                      speak_reply ? 1 : 0, risk_acknowledged ? 1 : 0, buf, sizeof(buf)),
+                  "voice submit_turn failed");
+    return std::string(buf);
+  }
+  std::string history_json(const std::string& thread_id = "", uint32_t limit = 50) const {
+    char buf[32768]{};
+    detail::check(detail::FfiApi::instance().voice_history_json(
+                      robot_, thread_id.empty() ? nullptr : thread_id.c_str(), limit, buf,
+                      sizeof(buf)),
+                  "voice history failed");
+    return std::string(buf);
+  }
+  void clear_thread(const std::string& thread_id = "") const {
+    detail::check(detail::FfiApi::instance().voice_clear_thread(
+                      robot_, thread_id.empty() ? nullptr : thread_id.c_str()),
+                  "voice clear_thread failed");
+  }
+  std::string devices_json() const {
+    char buf[8192]{};
+    detail::check(detail::FfiApi::instance().voice_devices_json(robot_, buf, sizeof(buf)),
+                  "voice devices failed");
+    return std::string(buf);
+  }
+  VoiceEventsStream start_events(bool include_partials = true, bool include_audio_levels = false,
+                                 const std::string& thread_id = "") const {
+    DosoVoiceEvents* h = detail::FfiApi::instance().voice_events_start(
+        robot_, include_partials ? 1 : 0, include_audio_levels ? 1 : 0,
+        thread_id.empty() ? nullptr : thread_id.c_str());
+    if (!h) detail::FfiApi::instance().throw_last("voice start_events failed");
+    return VoiceEventsStream(h);
+  }
+  VoiceAudioSession open_audio_stream(int32_t mode = DOSO_VOICE_STREAM_INTERCOM_PLAY,
+                                      int32_t codec = DOSO_VOICE_CODEC_PCM_S16LE,
+                                      uint32_t sample_rate_hz = 16000, uint32_t channels = 1,
+                                      const std::string& thread_id = "") const {
+    DosoVoiceAudio* h = detail::FfiApi::instance().voice_audio_open(
+        robot_, mode, codec, sample_rate_hz, channels,
+        thread_id.empty() ? nullptr : thread_id.c_str());
+    if (!h) detail::FfiApi::instance().throw_last("voice open_audio_stream failed");
+    return VoiceAudioSession(h);
   }
 
  private:

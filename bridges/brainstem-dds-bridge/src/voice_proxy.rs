@@ -514,6 +514,34 @@ fn map_http_error(code: u16, body: &str) -> Status {
     }
 }
 
+fn parse_playback_state(state: &str) -> i32 {
+    match state.trim().to_ascii_lowercase().as_str() {
+        "queued" => doso::VoicePlaybackState::Queued as i32,
+        "synthesizing" => doso::VoicePlaybackState::Synthesizing as i32,
+        "playing" => doso::VoicePlaybackState::Playing as i32,
+        "completed" => doso::VoicePlaybackState::Completed as i32,
+        "cancelled" | "canceled" => doso::VoicePlaybackState::Cancelled as i32,
+        "failed" | "error" => doso::VoicePlaybackState::Failed as i32,
+        "ready" => doso::VoicePlaybackState::Ready as i32,
+        _ => doso::VoicePlaybackState::Unspecified as i32,
+    }
+}
+
+fn validate_path_segment(raw: &str, label: &str) -> std::result::Result<(), Status> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 160
+        || !trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
+    {
+        return Err(Status::invalid_argument(format!(
+            "invalid {label}: must contain only ASCII alphanumeric or -_.: characters"
+        )));
+    }
+    Ok(())
+}
+
 fn extract_playback(val: &JsonVal, raw: String) -> doso::VoicePlayback {
     let message = {
         let cm = val.get_str("customer_message");
@@ -525,13 +553,23 @@ fn extract_playback(val: &JsonVal, raw: String) -> doso::VoicePlayback {
                 .unwrap_or_default()
         }
     };
+    let state = val.get_str("state");
+    let playback_state = parse_playback_state(&state);
+    let artifact = val.get("artifact");
+    let artifact_sha256 = artifact.map(|a| a.get_str("sha256")).unwrap_or_default();
+    let audio_bytes = artifact
+        .map(|a| a.get_f64("bytes").max(0.0) as u64)
+        .unwrap_or(0);
     doso::VoicePlayback {
         playback_id: val.get_str("playback_id"),
-        state: val.get_str("state"),
+        state,
         priority: val.get_str("priority"),
         text_chars: val.get_f64("text_chars").max(0.0) as u32,
         message,
         raw_json: raw,
+        playback_state,
+        artifact_sha256,
+        audio_bytes,
     }
 }
 
@@ -574,6 +612,8 @@ pub async fn voice_status(
             })
             .unwrap_or_default(),
         raw_json: sys_raw,
+        audio: None,
+        agent_state: doso::VoiceAgentState::Unspecified as i32,
     })
 }
 
@@ -653,17 +693,15 @@ pub async fn voice_switch_profile(
     })
 }
 
-pub async fn voice_speak(
-    cfg: &AskMeVoiceConfig,
-    request_id: &str,
-    req: &doso::VoiceSpeakRequest,
-) -> std::result::Result<doso::VoicePlayback, Status> {
+fn build_speak_payload(cfg: &AskMeVoiceConfig, req: &doso::VoiceSpeakRequest) -> String {
     let priority = if req.priority.trim().is_empty() {
         "normal"
     } else {
         req.priority.trim()
     };
-    let queue_policy = if req.queue_policy.trim().is_empty() {
+    let queue_policy = if req.interrupt_current {
+        "replace_noncritical"
+    } else if req.queue_policy.trim().is_empty() {
         "enqueue"
     } else {
         req.queue_policy.trim()
@@ -691,7 +729,18 @@ pub async fn voice_speak(
     if let Some(volume) = req.volume {
         fields.push(format!("\"volume\":{volume}"));
     }
-    let payload = format!("{{{}}}", fields.join(","));
+    if req.ttl_s > 0 {
+        fields.push(format!("\"ttl_s\":{}", req.ttl_s.clamp(1, 300)));
+    }
+    format!("{{{}}}", fields.join(","))
+}
+
+pub async fn voice_speak(
+    cfg: &AskMeVoiceConfig,
+    request_id: &str,
+    req: &doso::VoiceSpeakRequest,
+) -> std::result::Result<doso::VoicePlayback, Status> {
+    let payload = build_speak_payload(cfg, req);
     let (code, raw) = http_json(
         cfg,
         "POST",
@@ -708,11 +757,34 @@ pub async fn voice_speak(
     Ok(extract_playback(&val, raw))
 }
 
+pub async fn voice_synthesize(
+    cfg: &AskMeVoiceConfig,
+    request_id: &str,
+    req: &doso::VoiceSpeakRequest,
+) -> std::result::Result<doso::VoicePlayback, Status> {
+    let payload = build_speak_payload(cfg, req);
+    let (code, raw) = http_json(
+        cfg,
+        "POST",
+        "/api/voice/synthesize",
+        Some(&payload),
+        &[("Idempotency-Key", request_id)],
+    )
+    .await?;
+    if !(200..300).contains(&code) {
+        return Err(map_http_error(code, &raw));
+    }
+    let val = parse_json(&raw)
+        .map_err(|e| Status::internal(format!("invalid AskMe /api/voice/synthesize JSON: {e}")))?;
+    Ok(extract_playback(&val, raw))
+}
+
 pub async fn voice_playback_status(
     cfg: &AskMeVoiceConfig,
     playback_id: &str,
 ) -> std::result::Result<doso::VoicePlayback, Status> {
-    let path = format!("/api/voice/playbacks/{playback_id}");
+    validate_path_segment(playback_id, "playback_id")?;
+    let path = format!("/api/voice/playbacks/{}", playback_id.trim());
     let (code, raw) = http_json(cfg, "GET", &path, None, &[]).await?;
     if !(200..300).contains(&code) {
         return Err(map_http_error(code, &raw));
@@ -727,7 +799,8 @@ pub async fn voice_cancel_playback(
     playback_id: &str,
     reason: &str,
 ) -> std::result::Result<doso::VoicePlayback, Status> {
-    let path = format!("/api/voice/playbacks/{playback_id}/cancel");
+    validate_path_segment(playback_id, "playback_id")?;
+    let path = format!("/api/voice/playbacks/{}/cancel", playback_id.trim());
     let reason = if reason.trim().is_empty() {
         "operator_cancelled"
     } else {
@@ -809,12 +882,9 @@ pub async fn voice_chat(
         fields.push("\"speak\":true".to_owned());
     }
     let payload = format!("{{{}}}", fields.join(","));
-    let path = if req.speak_reply {
-        "/api/runtime/voice-turn"
-    } else {
-        "/api/chat"
-    };
-    let (code, raw) = http_json(cfg, "POST", path, Some(&payload), &[]).await?;
+    // Always route conversational chat to AskMe `/api/chat` (which natively supports `"speak": true`).
+    // `/api/runtime/voice-turn` is reserved exclusively for `SubmitVoiceTurn` runtime task routing.
+    let (code, raw) = http_json(cfg, "POST", "/api/chat", Some(&payload), &[]).await?;
     if !(200..300).contains(&code) {
         return Err(map_http_error(code, &raw));
     }
@@ -841,12 +911,119 @@ pub async fn voice_chat(
             val.get_str("thread_id")
         }
     };
+    let spoken = val.get_bool("spoken");
+    let playback_id = val.get_str("playback_id");
     Ok(doso::VoiceChatReply {
         reply_text,
         thread_id,
         turn_id: val.get_str("turn_id"),
         latency_ms: val.get_f64("latency_ms"),
         raw_json: raw,
+        spoken,
+        playback_id,
+    })
+}
+
+pub async fn voice_submit_turn(
+    cfg: &AskMeVoiceConfig,
+    req: &doso::VoiceTurnRequest,
+) -> std::result::Result<doso::VoiceTurnReply, Status> {
+    let mut fields = vec![
+        format!("\"text\":{}", json_escape(&req.text)),
+        format!(
+            "\"speak\":{}",
+            if req.speak_reply { "true" } else { "false" }
+        ),
+        format!(
+            "\"risk_acknowledgement\":{}",
+            if req.risk_acknowledged {
+                "true"
+            } else {
+                "false"
+            }
+        ),
+    ];
+    if !req.thread_id.trim().is_empty() {
+        fields.push(format!(
+            "\"conversation_thread_id\":{}",
+            json_escape(req.thread_id.trim())
+        ));
+    }
+    if req.asr_confidence > 0.0 {
+        fields.push(format!("\"asr_confidence\":{}", req.asr_confidence));
+    }
+    if !req.reason.trim().is_empty() {
+        fields.push(format!("\"reason\":{}", json_escape(req.reason.trim())));
+    }
+    let payload = format!("{{{}}}", fields.join(","));
+    let (code, raw) =
+        http_json(cfg, "POST", "/api/runtime/voice-turn", Some(&payload), &[]).await?;
+    if !(200..300).contains(&code) {
+        return Err(map_http_error(code, &raw));
+    }
+    let val = parse_json(&raw)
+        .map_err(|e| Status::internal(format!("invalid AskMe voice-turn JSON: {e}")))?;
+    Ok(doso::VoiceTurnReply {
+        handled: val.get_bool("handled"),
+        reason: val.get_str("reason"),
+        reply_text: val.get_str("reply"),
+        thread_id: req.thread_id.clone(),
+        raw_json: raw,
+    })
+}
+
+pub async fn voice_list_history(
+    cfg: &AskMeVoiceConfig,
+    req: &doso::VoiceHistoryRequest,
+) -> std::result::Result<doso::VoiceHistoryReply, Status> {
+    let path = if req.thread_id.trim().is_empty() {
+        "/api/conversations".to_owned()
+    } else {
+        validate_path_segment(&req.thread_id, "thread_id")?;
+        format!(
+            "/api/conversations?conversation_session_id={}",
+            req.thread_id.trim()
+        )
+    };
+    let (code, raw) = http_json(cfg, "GET", &path, None, &[]).await?;
+    if !(200..300).contains(&code) {
+        return Err(map_http_error(code, &raw));
+    }
+    let val = parse_json(&raw)
+        .map_err(|e| Status::internal(format!("invalid AskMe history JSON: {e}")))?;
+    let mut messages: Vec<doso::VoiceHistoryMessage> = val
+        .get("messages")
+        .and_then(JsonVal::as_arr)
+        .map(|items| {
+            items
+                .iter()
+                .map(|m| doso::VoiceHistoryMessage {
+                    role: m.get_str("role"),
+                    text: {
+                        let t = m.get_str("text");
+                        if !t.is_empty() {
+                            t
+                        } else {
+                            m.get_str("content")
+                        }
+                    },
+                    thread_id: m.get_str("conversation_session_id"),
+                    turn_id: m.get_str("turn_id"),
+                    channel: m.get_str("channel"),
+                    timestamp_ms: m.get_f64("timestamp_ms").max(0.0) as u64,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let total_count = val.get_f64("count").max(messages.len() as f64) as u32;
+    if req.limit > 0 && messages.len() > req.limit as usize {
+        let keep_from = messages.len() - req.limit as usize;
+        messages = messages.split_off(keep_from);
+    }
+    Ok(doso::VoiceHistoryReply {
+        thread_id: req.thread_id.clone(),
+        messages,
+        total_count,
     })
 }
 

@@ -12,6 +12,8 @@ typedef struct DosoRobot DosoRobot;
 typedef struct DosoTeleop DosoTeleop;
 typedef struct DosoLowLevel DosoLowLevel;
 typedef struct DosoTelemetry DosoTelemetry;
+typedef struct DosoVoiceEvents DosoVoiceEvents;
+typedef struct DosoVoiceAudio DosoVoiceAudio;
 typedef struct DosoMockServer DosoMockServer;
 
 typedef struct DosoConnectOptions {
@@ -124,6 +126,67 @@ typedef struct DosoControllerSnapshot {
   double remote_ry;
 } DosoControllerSnapshot;
 
+#define DOSO_VOICE_LISTENING_DISABLED 1
+#define DOSO_VOICE_LISTENING_WAKE_WORD 2
+#define DOSO_VOICE_LISTENING_CONTINUOUS 3
+#define DOSO_VOICE_LISTENING_FULL_DUPLEX 4
+#define DOSO_VOICE_LISTENING_PUSH_TO_TALK 5
+
+#define DOSO_VOICE_CODEC_PCM_S16LE 1
+#define DOSO_VOICE_CODEC_OPUS 2
+#define DOSO_VOICE_CODEC_WAV 3
+
+#define DOSO_VOICE_STREAM_INTERCOM_PLAY 1
+#define DOSO_VOICE_STREAM_MONITOR_MIC 2
+#define DOSO_VOICE_STREAM_REMOTE_INPUT 3
+#define DOSO_VOICE_STREAM_FULL_DUPLEX 4
+
+typedef struct DosoVoiceSpeakOptions {
+  const char* priority;         /* optional: "normal" or "safety" */
+  const char* queue_policy;     /* optional: "enqueue" or "replace_noncritical" */
+  const char* voice_profile_id; /* optional: empty/NULL uses active profile */
+  double speed;
+  double pitch;
+  double volume;
+  uint8_t has_speed;
+  uint8_t has_pitch;
+  uint8_t has_volume;
+  uint8_t interrupt_current;
+  uint8_t wait;
+  uint8_t _pad[3];
+  uint32_t ttl_s;
+  uint32_t _pad2;
+} DosoVoiceSpeakOptions;
+
+typedef struct DosoVoiceAudioControl {
+  double speaker_volume;
+  double default_speed;
+  double default_pitch;
+  int32_t listening_mode;
+  uint8_t speaker_muted;
+  uint8_t mic_muted;
+  uint8_t sound_cues_enabled;
+  uint8_t full_duplex_active;
+} DosoVoiceAudioControl;
+
+typedef struct DosoVoiceAudioControlPatch {
+  double speaker_volume;
+  double default_speed;
+  double default_pitch;
+  int32_t listening_mode;
+  uint8_t has_speaker_volume;
+  uint8_t has_speaker_muted;
+  uint8_t speaker_muted;
+  uint8_t has_mic_muted;
+  uint8_t mic_muted;
+  uint8_t has_listening_mode;
+  uint8_t has_sound_cues_enabled;
+  uint8_t sound_cues_enabled;
+  uint8_t has_default_speed;
+  uint8_t has_default_pitch;
+  uint8_t _pad[2];
+} DosoVoiceAudioControlPatch;
+
 /* Thread-local error message from the last failed call on the current thread. */
 size_t doso_last_error(char* buf, size_t cap);
 
@@ -214,22 +277,59 @@ int32_t doso_nav_go_to(const DosoRobot* robot, double x, double y, double z, dou
                        char* task_id_buf, size_t task_id_cap);
 int32_t doso_nav_cancel(const DosoRobot* robot, const char* task_id, const char* reason);
 
-/* Voice & Dialogue Management (doso.v1.Voice -> onboard AskMe) */
+/* Voice & Dialogue Management (doso.v1.Voice -> native Zenoh AskMe) */
 int32_t doso_voice_status_json(const DosoRobot* robot, char* buf, size_t cap);
 int32_t doso_voice_profiles_json(const DosoRobot* robot, char* buf, size_t cap);
 int32_t doso_voice_switch_profile(const DosoRobot* robot, const char* profile_id);
 int32_t doso_voice_speak(const DosoRobot* robot, const char* text, const char* priority,
                          const char* queue_policy, const char* voice_profile_id,
                          char* playback_id_buf, size_t playback_id_cap);
+int32_t doso_voice_speak_ex(const DosoRobot* robot, const char* text,
+                            const DosoVoiceSpeakOptions* opts, char* playback_id_buf,
+                            size_t playback_id_cap);
+int32_t doso_voice_synthesize(const DosoRobot* robot, const char* text,
+                              const DosoVoiceSpeakOptions* opts, char* playback_id_buf,
+                              size_t playback_id_cap);
+int32_t doso_voice_download_audio(const DosoRobot* robot, const char* playback_id, uint8_t* out_buf,
+                                  size_t cap, size_t* out_len);
 int32_t doso_voice_playback_status_json(const DosoRobot* robot, const char* playback_id,
                                         char* buf, size_t cap);
 int32_t doso_voice_cancel_playback(const DosoRobot* robot, const char* playback_id,
                                    const char* reason);
+int32_t doso_voice_get_audio_control(const DosoRobot* robot, DosoVoiceAudioControl* out_ctrl);
+int32_t doso_voice_set_audio_control(const DosoRobot* robot,
+                                     const DosoVoiceAudioControlPatch* patch,
+                                     DosoVoiceAudioControl* out_ctrl);
+int32_t doso_voice_interrupt(const DosoRobot* robot, const char* reason, uint8_t stop_playback,
+                             uint8_t cancel_generation);
 int32_t doso_voice_switch_component(const DosoRobot* robot, const char* component,
                                     const char* provider, const char* model, uint8_t validate);
 int32_t doso_voice_update_prompt(const DosoRobot* robot, const char* system_prompt);
 int32_t doso_voice_chat_json(const DosoRobot* robot, const char* text, const char* thread_id,
                              uint8_t speak_reply, char* buf, size_t cap);
+int32_t doso_voice_submit_turn_json(const DosoRobot* robot, const char* text, const char* thread_id,
+                                    uint8_t speak_reply, uint8_t risk_acknowledged, char* buf,
+                                    size_t cap);
+int32_t doso_voice_history_json(const DosoRobot* robot, const char* thread_id, uint32_t limit,
+                                char* buf, size_t cap);
+int32_t doso_voice_clear_thread(const DosoRobot* robot, const char* thread_id);
+int32_t doso_voice_devices_json(const DosoRobot* robot, char* buf, size_t cap);
+
+/* Real-Time Voice Events & State Subscription */
+DosoVoiceEvents* doso_voice_events_start(const DosoRobot* robot, uint8_t include_partials,
+                                         uint8_t include_audio_levels, const char* thread_id);
+int32_t doso_voice_events_poll_json(DosoVoiceEvents* events, char* buf, size_t cap);
+int32_t doso_voice_events_latest_state_json(const DosoVoiceEvents* events, char* buf, size_t cap);
+void doso_voice_events_stop(DosoVoiceEvents* events);
+
+/* Real-Time Bidirectional Audio / Intercom Stream */
+DosoVoiceAudio* doso_voice_audio_open(const DosoRobot* robot, int32_t mode, int32_t codec,
+                                      uint32_t sample_rate_hz, uint32_t channels,
+                                      const char* thread_id);
+int32_t doso_voice_audio_push(DosoVoiceAudio* audio, const uint8_t* data, size_t len);
+int32_t doso_voice_audio_finish_utterance(DosoVoiceAudio* audio);
+int32_t doso_voice_audio_poll(DosoVoiceAudio* audio, uint8_t* out_buf, size_t cap, size_t* out_len);
+void doso_voice_audio_close(DosoVoiceAudio* audio);
 
 /* Optional test mock servers (available when built with `test-mock` feature). */
 DosoMockServer* doso_test_mock_server_start(char* endpoint_buf, size_t endpoint_cap);

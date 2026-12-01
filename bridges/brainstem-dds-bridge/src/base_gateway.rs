@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -69,6 +70,7 @@ pub struct BaseGatewayService {
     brainstem: Arc<Mutex<Option<Arc<MotionBoardClient>>>>,
     in_process_brainstem: Option<Arc<MotionBoardClient>>,
     shm_cmd_writer: Arc<std::sync::Mutex<Option<ExternalCmdWriter>>>,
+    zenoh_voice_alive: Arc<AtomicBool>,
 }
 
 impl BaseGatewayService {
@@ -78,6 +80,7 @@ impl BaseGatewayService {
             brainstem: Arc::new(Mutex::new(None)),
             in_process_brainstem: None,
             shm_cmd_writer: Arc::new(std::sync::Mutex::new(None)),
+            zenoh_voice_alive: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -94,7 +97,13 @@ impl BaseGatewayService {
             brainstem: Arc::new(Mutex::new(Some(client.clone()))),
             in_process_brainstem: Some(client),
             shm_cmd_writer: Arc::new(std::sync::Mutex::new(None)),
+            zenoh_voice_alive: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    /// Shared live availability flag updated by Zenoh liveliness (`{prefix}/liveliness/voice`).
+    pub fn zenoh_voice_alive_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.zenoh_voice_alive)
     }
 
     fn ensure_shm_cmd_writer(&self) -> bool {
@@ -211,7 +220,12 @@ pub fn base_gateway_routes(service: BaseGatewayService) -> tonic::service::Route
     builder.routes()
 }
 
-/// Mount all 8 `doso.v1.*` domains of [`BaseGatewayService`] directly on a pure-Rust Zenoh server.
+/// Mount `BaseGatewayService` directly on a pure-Rust Zenoh router.
+///
+/// When `askme_voice` HTTP fallback is not configured and `zenoh_cfg.owned_domains` is `None`,
+/// automatically limits queryables to [`doso_zenoh::NON_VOICE_DOMAINS`] so an onboard AskMe
+/// process can mount `{prefix}/rpc/voice/**` natively onto the same `:7447` Zenoh router, and
+/// watches `{prefix}/liveliness/voice` to drive `capabilities().voice` in real time.
 pub async fn spawn_zenoh_base_gateway(
     service: BaseGatewayService,
     mut zenoh_cfg: doso_zenoh::ZenohServerConfig,
@@ -221,8 +235,27 @@ pub async fn spawn_zenoh_base_gateway(
     if zenoh_cfg.api_key.is_none() {
         zenoh_cfg.api_key = service.config.api_key.clone();
     }
+    if service.config.askme_voice.is_none() && zenoh_cfg.owned_domains.is_none() {
+        zenoh_cfg.owned_domains = Some(
+            doso_zenoh::NON_VOICE_DOMAINS
+                .iter()
+                .map(|d| (*d).to_owned())
+                .collect(),
+        );
+    }
+    let voice_alive = service.zenoh_voice_alive_flag();
     let routes = base_gateway_routes(service);
-    doso_zenoh::spawn_zenoh_server(zenoh_cfg, routes, direct_broadcast_topics, shutdown).await
+    let mut handle =
+        doso_zenoh::spawn_zenoh_server(zenoh_cfg, routes, direct_broadcast_topics, shutdown)
+            .await?;
+    let liveliness_key = doso_zenoh::topic_liveliness_voice(&handle.prefix);
+    if let Ok(watcher) =
+        doso_zenoh::LivelinessFlag::watch(handle.session.session(), liveliness_key, voice_alive)
+            .await
+    {
+        handle.attach_liveliness(watcher);
+    }
+    Ok(handle)
 }
 
 pub async fn spawn_base_gateway_on_listener(
@@ -742,7 +775,10 @@ impl doso::system_server::System for BaseGatewayService {
             ("tasks", sval(Kind::BoolValue(false))),
             (
                 "voice",
-                sval(Kind::BoolValue(self.config.askme_voice.is_some())),
+                sval(Kind::BoolValue(
+                    self.config.askme_voice.is_some()
+                        || self.zenoh_voice_alive.load(Ordering::Acquire),
+                )),
             ),
         ])))
     }
@@ -2590,6 +2626,12 @@ impl BaseGatewayService {
 
 #[tonic::async_trait]
 impl doso::voice_server::Voice for BaseGatewayService {
+    type WatchStateStream = BoxStream<doso::VoiceRuntimeState>;
+    type WatchEventsStream = BoxStream<doso::VoiceEvent>;
+    type GetPlaybackAudioStream = BoxStream<doso::VoiceAudioChunk>;
+    type ChatStreamStream = BoxStream<doso::VoiceChatChunk>;
+    type AudioStreamStream = BoxStream<doso::VoiceAudioFrame>;
+
     async fn status(
         &self,
         request: Request<doso::Empty>,
@@ -2597,6 +2639,56 @@ impl doso::voice_server::Voice for BaseGatewayService {
         self.check_auth(&request)?;
         let cfg = self.require_voice()?;
         Ok(Response::new(crate::voice_proxy::voice_status(cfg).await?))
+    }
+
+    async fn watch_state(
+        &self,
+        request: Request<doso::Empty>,
+    ) -> std::result::Result<Response<Self::WatchStateStream>, Status> {
+        self.check_auth(&request)?;
+        Err(Status::unimplemented(
+            "WatchState requires native Zenoh AskMe Voice service",
+        ))
+    }
+
+    async fn watch_events(
+        &self,
+        request: Request<doso::VoiceEventFilter>,
+    ) -> std::result::Result<Response<Self::WatchEventsStream>, Status> {
+        self.check_auth(&request)?;
+        Err(Status::unimplemented(
+            "WatchEvents requires native Zenoh AskMe Voice service",
+        ))
+    }
+
+    async fn get_audio_control(
+        &self,
+        request: Request<doso::Empty>,
+    ) -> std::result::Result<Response<doso::VoiceAudioControl>, Status> {
+        self.check_auth(&request)?;
+        Err(Status::unimplemented(
+            "GetAudioControl requires native Zenoh AskMe Voice service",
+        ))
+    }
+
+    async fn set_audio_control(
+        &self,
+        request: Request<doso::VoiceSetAudioControlRequest>,
+    ) -> std::result::Result<Response<doso::VoiceAudioControl>, Status> {
+        self.check_auth(&request)?;
+        Err(Status::unimplemented(
+            "SetAudioControl requires native Zenoh AskMe Voice service",
+        ))
+    }
+
+    async fn interrupt(
+        &self,
+        request: Request<doso::VoiceInterruptRequest>,
+    ) -> std::result::Result<Response<doso::VoiceInterruptReply>, Status> {
+        self.check_auth(&request)?;
+        Err(Status::unimplemented(
+            "Interrupt requires native Zenoh AskMe Voice service",
+        ))
     }
 
     async fn list_profiles(
@@ -2650,6 +2742,26 @@ impl doso::voice_server::Voice for BaseGatewayService {
         ))
     }
 
+    async fn synthesize(
+        &self,
+        request: Request<doso::VoiceSpeakRequest>,
+    ) -> std::result::Result<Response<doso::VoicePlayback>, Status> {
+        self.check_auth(&request)?;
+        let cfg = self.require_voice()?;
+        let body = request.into_inner();
+        let cmd = body
+            .command
+            .as_ref()
+            .ok_or_else(|| Status::invalid_argument("command is required"))?;
+        let req_id = Self::require_command(cmd)?;
+        if body.text.trim().is_empty() {
+            return Err(Status::invalid_argument("text must not be empty"));
+        }
+        Ok(Response::new(
+            crate::voice_proxy::voice_synthesize(cfg, req_id, &body).await?,
+        ))
+    }
+
     async fn playback_status(
         &self,
         request: Request<doso::VoicePlaybackQuery>,
@@ -2678,11 +2790,23 @@ impl doso::voice_server::Voice for BaseGatewayService {
             .ok_or_else(|| Status::invalid_argument("command is required"))?;
         let _ = Self::require_command(cmd)?;
         if body.playback_id.trim().is_empty() {
-            return Err(Status::invalid_argument("playback_id must not be empty"));
+            return Err(Status::invalid_argument(
+                "playback_id is required on legacy HTTP voice proxy (use native Zenoh Interrupt)",
+            ));
         }
         Ok(Response::new(
             crate::voice_proxy::voice_cancel_playback(cfg, body.playback_id.trim(), &body.reason)
                 .await?,
+        ))
+    }
+
+    async fn get_playback_audio(
+        &self,
+        request: Request<doso::VoicePlaybackQuery>,
+    ) -> std::result::Result<Response<Self::GetPlaybackAudioStream>, Status> {
+        self.check_auth(&request)?;
+        Err(Status::unimplemented(
+            "GetPlaybackAudio requires native Zenoh AskMe Voice service",
         ))
     }
 
@@ -2745,6 +2869,77 @@ impl doso::voice_server::Voice for BaseGatewayService {
         }
         Ok(Response::new(
             crate::voice_proxy::voice_chat(cfg, &body).await?,
+        ))
+    }
+
+    async fn chat_stream(
+        &self,
+        request: Request<doso::VoiceChatRequest>,
+    ) -> std::result::Result<Response<Self::ChatStreamStream>, Status> {
+        self.check_auth(&request)?;
+        Err(Status::unimplemented(
+            "ChatStream requires native Zenoh AskMe Voice service",
+        ))
+    }
+
+    async fn submit_voice_turn(
+        &self,
+        request: Request<doso::VoiceTurnRequest>,
+    ) -> std::result::Result<Response<doso::VoiceTurnReply>, Status> {
+        self.check_auth(&request)?;
+        let cfg = self.require_voice()?;
+        let body = request.into_inner();
+        let cmd = body
+            .command
+            .as_ref()
+            .ok_or_else(|| Status::invalid_argument("command is required"))?;
+        let _ = Self::require_command(cmd)?;
+        if body.text.trim().is_empty() {
+            return Err(Status::invalid_argument("text must not be empty"));
+        }
+        Ok(Response::new(
+            crate::voice_proxy::voice_submit_turn(cfg, &body).await?,
+        ))
+    }
+
+    async fn list_history(
+        &self,
+        request: Request<doso::VoiceHistoryRequest>,
+    ) -> std::result::Result<Response<doso::VoiceHistoryReply>, Status> {
+        self.check_auth(&request)?;
+        let cfg = self.require_voice()?;
+        Ok(Response::new(
+            crate::voice_proxy::voice_list_history(cfg, &request.into_inner()).await?,
+        ))
+    }
+
+    async fn clear_thread(
+        &self,
+        request: Request<doso::VoiceClearThreadRequest>,
+    ) -> std::result::Result<Response<doso::Receipt>, Status> {
+        self.check_auth(&request)?;
+        Err(Status::unimplemented(
+            "ClearThread requires native Zenoh AskMe Voice service",
+        ))
+    }
+
+    async fn audio_stream(
+        &self,
+        request: Request<tonic::Streaming<doso::VoiceAudioFrame>>,
+    ) -> std::result::Result<Response<Self::AudioStreamStream>, Status> {
+        self.check_auth(&request)?;
+        Err(Status::unimplemented(
+            "AudioStream requires native Zenoh AskMe Voice service",
+        ))
+    }
+
+    async fn list_audio_devices(
+        &self,
+        request: Request<doso::Empty>,
+    ) -> std::result::Result<Response<doso::VoiceAudioDeviceList>, Status> {
+        self.check_auth(&request)?;
+        Err(Status::unimplemented(
+            "ListAudioDevices requires native Zenoh AskMe Voice service",
         ))
     }
 }

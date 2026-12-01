@@ -58,12 +58,20 @@ pub use rpc::{
     RecoveryStartRequest, RecoveryStatus, RemoteState, RobotStatus, SampleTime,
     SetBodyHeightRequest, SetSpeedModeRequest, SpeedMode, SpeedModeStatus, SystemInfo, Task,
     TaskRunState, TaskRunStatus, TaskState, TeleopReply, TeleopVelocity, Vector3, VelocitySample,
-    VoiceChatReply, VoiceChatRequest, VoicePlayback, VoicePlaybackCancelRequest,
-    VoicePlaybackQuery, VoiceProfileInfo, VoiceProfileList, VoiceSpeakRequest,
-    VoiceSwitchComponentRequest, VoiceSwitchProfileRequest, VoiceSystemStatus,
-    VoiceUpdatePromptRequest,
+    VoiceAgentState, VoiceAssistantTextEvent, VoiceAudioChunk, VoiceAudioCodec, VoiceAudioControl,
+    VoiceAudioDevice, VoiceAudioDeviceList, VoiceAudioFrame, VoiceAudioStreamMode,
+    VoiceBargeInEvent, VoiceChatChunk, VoiceChatReply, VoiceChatRequest, VoiceClearThreadRequest,
+    VoiceErrorEvent, VoiceEvent, VoiceEventFilter, VoiceHistoryMessage, VoiceHistoryReply,
+    VoiceHistoryRequest, VoiceInterruptReply, VoiceInterruptRequest, VoiceListeningMode,
+    VoicePlayback, VoicePlaybackCancelRequest, VoicePlaybackQuery, VoicePlaybackState,
+    VoiceProfileInfo, VoiceProfileList, VoiceRuntimeState, VoiceSetAudioControlRequest,
+    VoiceSpeakRequest, VoiceSwitchComponentRequest, VoiceSwitchProfileRequest, VoiceSystemStatus,
+    VoiceTranscriptEvent, VoiceTurnReply, VoiceTurnRequest, VoiceUpdatePromptRequest,
+    VoiceVadEvent, VoiceWakeEvent,
 };
 pub use system::System;
 pub use tasks::Tasks;
 pub use tonic::Code;
-pub use voice::{Voice, VoiceSpeakOptions};
+pub use voice::{
+    Voice, VoiceAudioControlPatch, VoiceAudioSession, VoiceSpeakOptions, VoiceTurnOptions,
+};

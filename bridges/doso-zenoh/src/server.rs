@@ -14,6 +14,7 @@
 
 use std::collections::HashSet;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
@@ -30,10 +31,11 @@ use tonic::Status;
 use tower_service::Service;
 use zenoh::bytes::{Encoding, ZBytes};
 use zenoh::handlers::{RingChannel, RingChannelHandler};
+use zenoh::liveliness::LivelinessToken;
 use zenoh::pubsub::{Publisher, Subscriber};
 use zenoh::qos::{CongestionControl, Priority};
 use zenoh::query::Query;
-use zenoh::sample::Sample;
+use zenoh::sample::{Sample, SampleKind};
 use zenoh::Session;
 
 use crate::client::{
@@ -48,9 +50,9 @@ use crate::codec::{
     ATTACH_STREAM_END, ATTACH_TIMEOUT_MS,
 };
 use crate::keyspace::{
-    bidi_close_topic, bidi_cmd_topic, bidi_reply_topic, classify_grpc_path, new_session_token,
-    normalize_prefix, stream_session_topic, topic_body_state, topic_control_state, topic_imu,
-    topic_joints, validate_zenoh_locators, RpcKind, DEFAULT_PREFIX,
+    bidi_close_topic, bidi_cmd_topic, bidi_reply_topic, classify_grpc_path, domain_rpc_wildcard,
+    new_session_token, normalize_prefix, stream_session_topic, topic_body_state,
+    topic_control_state, topic_imu, topic_joints, validate_zenoh_locators, RpcKind, DEFAULT_PREFIX,
 };
 
 /// Maximum number of concurrent Zenoh RPC / stream handlers per server instance.
@@ -69,8 +71,22 @@ const BIDI_IDLE_TIMEOUT: Duration = Duration::from_secs(6);
 pub struct ZenohServerConfig {
     /// Listen endpoints (e.g. `["tcp/0.0.0.0:7447"]` or `["tcp/127.0.0.1:0"]`).
     pub listen: Vec<String>,
+    /// Optional upstream Zenoh router endpoints to connect to (used when a federated domain
+    /// service such as Voice or Board-B mounts onto `doso-brainstem`'s onboard `:7447` router).
+    pub connect: Vec<String>,
     /// Keyspace prefix (default `doso/default`).
     pub prefix: String,
+    /// Run listening server in Zenoh `router` mode (default `true`) so federated onboard
+    /// processes (e.g. AskMe Voice) and remote SDK clients can communicate through a single
+    /// `:7447` endpoint without a separate `zenohd` daemon. Sibling robot auto-meshing remains
+    /// disabled (`gossip = false`, `router`/`peer` autoconnect empty).
+    pub router_mode: bool,
+    /// Restrict RPC queryable registration to specific `doso.v1` domain names (snake_case, e.g.
+    /// `["system", "motion", "observations"]`). `None` registers `{prefix}/rpc/**` (all domains).
+    pub owned_domains: Option<Vec<String>>,
+    /// Optional Zenoh liveliness tokens declared while this server is running (e.g.
+    /// `["doso/default/liveliness/voice"]`).
+    pub liveliness_tokens: Vec<String>,
     /// Enable multicast LAN scouting (default `false` so sibling robots never auto-mesh).
     /// When enabled, peer-to-peer autoconnect and gossip remain disabled so sibling robots
     /// do not mesh with each other while clients can still discover them.
@@ -89,7 +105,11 @@ impl Default for ZenohServerConfig {
     fn default() -> Self {
         Self {
             listen: vec!["tcp/0.0.0.0:7447".to_owned()],
+            connect: Vec::new(),
             prefix: DEFAULT_PREFIX.to_owned(),
+            router_mode: true,
+            owned_domains: None,
+            liveliness_tokens: Vec::new(),
             scouting_multicast: false,
             shm_enabled: false,
             api_key: None,
@@ -108,16 +128,30 @@ impl ZenohServerConfig {
     }
 }
 
-/// Build a Zenoh peer server `Config`.
+/// Build a Zenoh server `Config` (`router` when hosting the robot hub, `client` when attaching
+/// a federated domain service to an existing router, or `peer` when `router_mode == false`).
 pub fn build_server_config(cfg: &ZenohServerConfig) -> Result<zenoh::Config> {
     let mut zcfg = zenoh::Config::default();
-    zcfg.insert_json5("mode", "\"peer\"")
+    let mode = if cfg.router_mode && !cfg.listen.is_empty() {
+        "\"router\""
+    } else if cfg.listen.is_empty() && !cfg.connect.is_empty() {
+        "\"client\""
+    } else {
+        "\"peer\""
+    };
+    zcfg.insert_json5("mode", mode)
         .map_err(|e| anyhow::anyhow!("zenoh server mode config error: {e}"))?;
     if !cfg.listen.is_empty() {
         validate_zenoh_locators(&cfg.listen)?;
         let json = serde_json_array(&cfg.listen);
         zcfg.insert_json5("listen/endpoints", &json)
             .map_err(|e| anyhow::anyhow!("zenoh listen/endpoints config error: {e}"))?;
+    }
+    if !cfg.connect.is_empty() {
+        validate_zenoh_locators(&cfg.connect)?;
+        let json = serde_json_array(&cfg.connect);
+        zcfg.insert_json5("connect/endpoints", &json)
+            .map_err(|e| anyhow::anyhow!("zenoh connect/endpoints config error: {e}"))?;
     }
     if cfg.scouting_multicast {
         zcfg.insert_json5("scouting/multicast/enabled", "true")
@@ -282,11 +316,76 @@ impl ZenohTelemetryPublisher {
     }
 }
 
-/// Handle to a running Zenoh server serving all 8 DOSO domains.
+/// Real-time Zenoh liveliness watcher tracking whether at least one remote service (e.g.
+/// onboard AskMe Voice on `{prefix}/liveliness/voice`) is currently connected.
+pub struct LivelinessFlag {
+    alive: Arc<AtomicBool>,
+    _sub: SafeZenoh<Subscriber<()>>,
+}
+
+impl LivelinessFlag {
+    pub async fn watch(session: &Session, key: String, alive: Arc<AtomicBool>) -> Result<Self> {
+        let count = Arc::new(AtomicUsize::new(0));
+        let alive_cb = Arc::clone(&alive);
+        let count_cb = Arc::clone(&count);
+        let sub = session
+            .liveliness()
+            .declare_subscriber(key.clone())
+            .history(true)
+            .callback(move |sample| match sample.kind() {
+                SampleKind::Put => {
+                    count_cb.fetch_add(1, Ordering::AcqRel);
+                    alive_cb.store(true, Ordering::Release);
+                }
+                SampleKind::Delete => {
+                    let prev = count_cb
+                        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |c| {
+                            Some(c.saturating_sub(1))
+                        })
+                        .unwrap_or(0);
+                    if prev <= 1 {
+                        alive_cb.store(false, Ordering::Release);
+                    }
+                }
+            })
+            .await
+            .map_err(|e| anyhow::anyhow!("failed watching Zenoh liveliness {key}: {e}"))?;
+        Ok(Self {
+            alive,
+            _sub: SafeZenoh::new(sub),
+        })
+    }
+
+    pub fn is_alive(&self) -> bool {
+        self.alive.load(Ordering::Acquire)
+    }
+}
+
+/// Handle to a running Zenoh server serving DOSO domains.
 pub struct ZenohServerHandle {
     pub session: Arc<ManagedSession>,
     pub prefix: String,
     pub task: tokio::task::JoinHandle<Result<()>>,
+    liveliness_watchers: Vec<LivelinessFlag>,
+}
+
+impl ZenohServerHandle {
+    /// Keep a [`LivelinessFlag`] alive for the lifetime of this server handle.
+    pub fn attach_liveliness(&mut self, watcher: LivelinessFlag) {
+        self.liveliness_watchers.push(watcher);
+    }
+}
+
+fn validate_domain_name(raw: &str) -> Result<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || !trimmed
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    {
+        bail!("invalid Zenoh RPC domain name: {raw}");
+    }
+    Ok(trimmed.to_owned())
 }
 
 /// Spawn a Zenoh server bridging all registered `tonic::service::Routes` in-process over Zenoh.
@@ -303,14 +402,49 @@ pub async fn spawn_zenoh_server(
     let prefix = normalize_prefix(&cfg.prefix)?;
     let zcfg = build_server_config(&cfg)?;
     let session = open_zenoh_session(zcfg).await?;
-    let rpc_wildcard = format!("{prefix}/rpc/**");
-    let queryable = SafeZenoh::new(
-        session
-            .declare_queryable(rpc_wildcard.clone())
+
+    let rpc_keys: Vec<String> = match &cfg.owned_domains {
+        Some(domains) => {
+            if domains.is_empty() {
+                bail!("ZenohServerConfig.owned_domains must not be empty when Some(...)");
+            }
+            let mut keys = Vec::with_capacity(domains.len());
+            for domain in domains {
+                let clean = validate_domain_name(domain)?;
+                keys.push(domain_rpc_wildcard(&prefix, &clean));
+            }
+            keys
+        }
+        None => vec![format!("{prefix}/rpc/**")],
+    };
+
+    let (query_tx, mut query_rx) = mpsc::channel::<Query>(MAX_CONCURRENT_QUERIES * 2);
+    let mut queryables = Vec::with_capacity(rpc_keys.len());
+    for key in rpc_keys {
+        let tx = query_tx.clone();
+        let q = session
+            .declare_queryable(key.clone())
             .complete(true)
+            .callback(move |query| {
+                let _ = tx.try_send(query);
+            })
             .await
-            .map_err(|e| anyhow::anyhow!("failed declaring Zenoh queryable {rpc_wildcard}: {e}"))?,
-    );
+            .map_err(|e| anyhow::anyhow!("failed declaring Zenoh queryable {key}: {e}"))?;
+        queryables.push(SafeZenoh::new(q));
+    }
+    drop(query_tx);
+
+    let mut liveliness_handles: Vec<SafeZenoh<LivelinessToken>> =
+        Vec::with_capacity(cfg.liveliness_tokens.len());
+    for token_key in &cfg.liveliness_tokens {
+        let clean = normalize_prefix(token_key)?;
+        let tok = session
+            .liveliness()
+            .declare_token(clean.clone())
+            .await
+            .map_err(|e| anyhow::anyhow!("failed declaring Zenoh liveliness token {clean}: {e}"))?;
+        liveliness_handles.push(SafeZenoh::new(tok));
+    }
 
     let session_task = Arc::clone(&session);
     let prefix_task = prefix.clone();
@@ -325,8 +459,8 @@ pub async fn spawn_zenoh_server(
         loop {
             tokio::select! {
                 _ = &mut shutdown => break,
-                res = queryable.recv_async() => {
-                    let Ok(query) = res else { break; };
+                res = query_rx.recv() => {
+                    let Some(query) = res else { break; };
                     let Ok(permit) = Arc::clone(&concurrency).try_acquire_owned() else {
                         reply_status_err(
                             &query,
@@ -357,10 +491,11 @@ pub async fn spawn_zenoh_server(
                 }
             }
         }
-        // Cancel all active stream/bidi tasks, drain briefly, drop queryable, and close session
-        // so listen ports unbind immediately on shutdown.
+        // Cancel all active stream/bidi tasks, drain briefly, drop queryables & liveliness tokens,
+        // and close session so listen ports unbind immediately on shutdown.
         let _ = cancel_tx.send(true);
-        drop(queryable);
+        drop(liveliness_handles);
+        drop(queryables);
         let _ = tokio::time::timeout(
             Duration::from_secs(1),
             concurrency.acquire_many(MAX_CONCURRENT_QUERIES as u32),
@@ -374,6 +509,7 @@ pub async fn spawn_zenoh_server(
         session,
         prefix,
         task,
+        liveliness_watchers: Vec::new(),
     })
 }
 

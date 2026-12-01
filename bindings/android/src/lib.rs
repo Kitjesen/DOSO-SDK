@@ -1,3 +1,5 @@
+pub mod voice;
+
 use doso_sdk::{CloudKind, CloudStreamKind, DosoClient};
 use jni::objects::{JObject, JString};
 use jni::sys::{jfloatArray, jint, jlong, jstring};

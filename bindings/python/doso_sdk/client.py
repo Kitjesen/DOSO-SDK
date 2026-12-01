@@ -153,6 +153,58 @@ class _CMotorsSnapshot(ctypes.Structure):
     ]
 
 
+class _CVoiceSpeakOptions(ctypes.Structure):
+    _fields_ = [
+        ("priority", ctypes.c_char_p),
+        ("queue_policy", ctypes.c_char_p),
+        ("voice_profile_id", ctypes.c_char_p),
+        ("speed", ctypes.c_double),
+        ("pitch", ctypes.c_double),
+        ("volume", ctypes.c_double),
+        ("has_speed", ctypes.c_uint8),
+        ("has_pitch", ctypes.c_uint8),
+        ("has_volume", ctypes.c_uint8),
+        ("interrupt_current", ctypes.c_uint8),
+        ("wait", ctypes.c_uint8),
+        ("_pad", ctypes.c_uint8 * 3),
+        ("ttl_s", ctypes.c_uint32),
+        ("_pad2", ctypes.c_uint32),
+    ]
+
+
+class _CVoiceAudioControl(ctypes.Structure):
+    _fields_ = [
+        ("speaker_volume", ctypes.c_double),
+        ("default_speed", ctypes.c_double),
+        ("default_pitch", ctypes.c_double),
+        ("listening_mode", ctypes.c_int32),
+        ("speaker_muted", ctypes.c_uint8),
+        ("mic_muted", ctypes.c_uint8),
+        ("sound_cues_enabled", ctypes.c_uint8),
+        ("full_duplex_active", ctypes.c_uint8),
+    ]
+
+
+class _CVoiceAudioControlPatch(ctypes.Structure):
+    _fields_ = [
+        ("speaker_volume", ctypes.c_double),
+        ("default_speed", ctypes.c_double),
+        ("default_pitch", ctypes.c_double),
+        ("listening_mode", ctypes.c_int32),
+        ("has_speaker_volume", ctypes.c_uint8),
+        ("has_speaker_muted", ctypes.c_uint8),
+        ("speaker_muted", ctypes.c_uint8),
+        ("has_mic_muted", ctypes.c_uint8),
+        ("mic_muted", ctypes.c_uint8),
+        ("has_listening_mode", ctypes.c_uint8),
+        ("has_sound_cues_enabled", ctypes.c_uint8),
+        ("sound_cues_enabled", ctypes.c_uint8),
+        ("has_default_speed", ctypes.c_uint8),
+        ("has_default_pitch", ctypes.c_uint8),
+        ("_pad", ctypes.c_uint8 * 2),
+    ]
+
+
 @dataclass(frozen=True)
 class JointCmd:
     q: float = 0.0
@@ -249,6 +301,70 @@ class VoiceChatReply:
     thread_id: str
     turn_id: str
     latency_ms: float
+    spoken: bool = False
+    playback_id: str = ""
+
+
+class VoiceListeningMode(IntEnum):
+    DISABLED = 1
+    WAKE_WORD = 2
+    CONTINUOUS = 3
+    FULL_DUPLEX = 4
+    PUSH_TO_TALK = 5
+
+
+class VoiceAudioCodec(IntEnum):
+    PCM_S16LE = 1
+    OPUS = 2
+    WAV = 3
+
+
+class VoiceAudioStreamMode(IntEnum):
+    INTERCOM_PLAY = 1
+    MONITOR_MIC = 2
+    REMOTE_INPUT = 3
+    FULL_DUPLEX = 4
+
+
+@dataclass(frozen=True)
+class VoiceAudioControl:
+    speaker_volume: float
+    default_speed: float
+    default_pitch: float
+    listening_mode: int
+    speaker_muted: bool
+    mic_muted: bool
+    sound_cues_enabled: bool
+    full_duplex_active: bool
+
+
+@dataclass(frozen=True)
+class VoiceTurnReply:
+    handled: bool
+    reason: str
+    reply_text: str
+    thread_id: str
+
+
+@dataclass(frozen=True)
+class VoiceHistoryMessage:
+    role: str
+    text: str
+    thread_id: str
+    turn_id: str
+    channel: str
+    timestamp_ms: int
+
+
+@dataclass(frozen=True)
+class VoiceAudioDevice:
+    device_id: str
+    name: str
+    direction: str
+    sample_rate_hz: int
+    channels: int
+    is_default: bool
+    active: bool
 
 
 @dataclass(frozen=True)
@@ -630,6 +746,109 @@ def _lib() -> ctypes.CDLL:
         ctypes.c_size_t,
     ]
     lib.doso_voice_chat_json.restype = ctypes.c_int32
+    lib.doso_voice_speak_ex.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_char_p,
+        ctypes.POINTER(_CVoiceSpeakOptions),
+        ctypes.c_char_p,
+        ctypes.c_size_t,
+    ]
+    lib.doso_voice_speak_ex.restype = ctypes.c_int32
+    lib.doso_voice_synthesize.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_char_p,
+        ctypes.POINTER(_CVoiceSpeakOptions),
+        ctypes.c_char_p,
+        ctypes.c_size_t,
+    ]
+    lib.doso_voice_synthesize.restype = ctypes.c_int32
+    lib.doso_voice_download_audio.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_char_p,
+        ctypes.c_void_p,
+        ctypes.c_size_t,
+        ctypes.POINTER(ctypes.c_size_t),
+    ]
+    lib.doso_voice_download_audio.restype = ctypes.c_int32
+    lib.doso_voice_get_audio_control.argtypes = [
+        ctypes.c_void_p,
+        ctypes.POINTER(_CVoiceAudioControl),
+    ]
+    lib.doso_voice_get_audio_control.restype = ctypes.c_int32
+    lib.doso_voice_set_audio_control.argtypes = [
+        ctypes.c_void_p,
+        ctypes.POINTER(_CVoiceAudioControlPatch),
+        ctypes.POINTER(_CVoiceAudioControl),
+    ]
+    lib.doso_voice_set_audio_control.restype = ctypes.c_int32
+    lib.doso_voice_interrupt.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_char_p,
+        ctypes.c_uint8,
+        ctypes.c_uint8,
+    ]
+    lib.doso_voice_interrupt.restype = ctypes.c_int32
+    lib.doso_voice_submit_turn_json.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_char_p,
+        ctypes.c_char_p,
+        ctypes.c_uint8,
+        ctypes.c_uint8,
+        ctypes.c_char_p,
+        ctypes.c_size_t,
+    ]
+    lib.doso_voice_submit_turn_json.restype = ctypes.c_int32
+    lib.doso_voice_history_json.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_char_p,
+        ctypes.c_uint32,
+        ctypes.c_char_p,
+        ctypes.c_size_t,
+    ]
+    lib.doso_voice_history_json.restype = ctypes.c_int32
+    lib.doso_voice_clear_thread.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+    lib.doso_voice_clear_thread.restype = ctypes.c_int32
+    lib.doso_voice_devices_json.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t]
+    lib.doso_voice_devices_json.restype = ctypes.c_int32
+    lib.doso_voice_events_start.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_uint8,
+        ctypes.c_uint8,
+        ctypes.c_char_p,
+    ]
+    lib.doso_voice_events_start.restype = ctypes.c_void_p
+    lib.doso_voice_events_poll_json.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t]
+    lib.doso_voice_events_poll_json.restype = ctypes.c_int32
+    lib.doso_voice_events_latest_state_json.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_char_p,
+        ctypes.c_size_t,
+    ]
+    lib.doso_voice_events_latest_state_json.restype = ctypes.c_int32
+    lib.doso_voice_events_stop.argtypes = [ctypes.c_void_p]
+    lib.doso_voice_events_stop.restype = None
+    lib.doso_voice_audio_open.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_int32,
+        ctypes.c_int32,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        ctypes.c_char_p,
+    ]
+    lib.doso_voice_audio_open.restype = ctypes.c_void_p
+    lib.doso_voice_audio_push.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t]
+    lib.doso_voice_audio_push.restype = ctypes.c_int32
+    lib.doso_voice_audio_finish_utterance.argtypes = [ctypes.c_void_p]
+    lib.doso_voice_audio_finish_utterance.restype = ctypes.c_int32
+    lib.doso_voice_audio_poll.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_size_t,
+        ctypes.POINTER(ctypes.c_size_t),
+    ]
+    lib.doso_voice_audio_poll.restype = ctypes.c_int32
+    lib.doso_voice_audio_close.argtypes = [ctypes.c_void_p]
+    lib.doso_voice_audio_close.restype = None
 
     _LIB = lib
     return lib
@@ -1135,21 +1354,161 @@ class VoiceClient:
         priority: str = "normal",
         queue_policy: str = "enqueue",
         voice_profile_id: Optional[str] = None,
+        speed: Optional[float] = None,
+        pitch: Optional[float] = None,
+        volume: Optional[float] = None,
+        interrupt_current: bool = False,
+        wait: bool = False,
+        ttl_s: int = 0,
     ) -> str:
         pb_buf = ctypes.create_string_buffer(128)
-        prof_bytes = voice_profile_id.encode("utf-8") if voice_profile_id else None
+        opts = _CVoiceSpeakOptions(
+            priority=priority.encode("utf-8"),
+            queue_policy=queue_policy.encode("utf-8"),
+            voice_profile_id=voice_profile_id.encode("utf-8") if voice_profile_id else None,
+            speed=float(speed) if speed is not None else 1.0,
+            pitch=float(pitch) if pitch is not None else 0.0,
+            volume=float(volume) if volume is not None else 1.0,
+            has_speed=1 if speed is not None else 0,
+            has_pitch=1 if pitch is not None else 0,
+            has_volume=1 if volume is not None else 0,
+            interrupt_current=1 if interrupt_current else 0,
+            wait=1 if wait else 0,
+            ttl_s=int(ttl_s),
+        )
         _check(
-            _lib().doso_voice_speak(
+            _lib().doso_voice_speak_ex(
                 self._robot,
                 text.encode("utf-8"),
-                priority.encode("utf-8"),
-                queue_policy.encode("utf-8"),
-                prof_bytes,
+                ctypes.byref(opts),
                 pb_buf,
                 len(pb_buf),
             )
         )
         return pb_buf.value.decode("utf-8", errors="replace")
+
+    def synthesize(
+        self,
+        text: str,
+        *,
+        voice_profile_id: Optional[str] = None,
+        speed: Optional[float] = None,
+        pitch: Optional[float] = None,
+        volume: Optional[float] = None,
+    ) -> str:
+        pb_buf = ctypes.create_string_buffer(128)
+        opts = _CVoiceSpeakOptions(
+            priority=b"normal",
+            queue_policy=b"enqueue",
+            voice_profile_id=voice_profile_id.encode("utf-8") if voice_profile_id else None,
+            speed=float(speed) if speed is not None else 1.0,
+            pitch=float(pitch) if pitch is not None else 0.0,
+            volume=float(volume) if volume is not None else 1.0,
+            has_speed=1 if speed is not None else 0,
+            has_pitch=1 if pitch is not None else 0,
+            has_volume=1 if volume is not None else 0,
+            interrupt_current=0,
+            wait=0,
+            ttl_s=0,
+        )
+        _check(
+            _lib().doso_voice_synthesize(
+                self._robot,
+                text.encode("utf-8"),
+                ctypes.byref(opts),
+                pb_buf,
+                len(pb_buf),
+            )
+        )
+        return pb_buf.value.decode("utf-8", errors="replace")
+
+    def download_audio(self, playback_id: str, max_bytes: int = 4 * 1024 * 1024) -> bytes:
+        buf = (ctypes.c_uint8 * max_bytes)()
+        out_len = ctypes.c_size_t(0)
+        _check(
+            _lib().doso_voice_download_audio(
+                self._robot,
+                playback_id.encode("utf-8"),
+                buf,
+                max_bytes,
+                ctypes.byref(out_len),
+            )
+        )
+        return bytes(buf[: out_len.value])
+
+    def audio_control(self) -> VoiceAudioControl:
+        raw = _CVoiceAudioControl()
+        _check(_lib().doso_voice_get_audio_control(self._robot, ctypes.byref(raw)))
+        return VoiceAudioControl(
+            speaker_volume=raw.speaker_volume,
+            default_speed=raw.default_speed,
+            default_pitch=raw.default_pitch,
+            listening_mode=raw.listening_mode,
+            speaker_muted=bool(raw.speaker_muted),
+            mic_muted=bool(raw.mic_muted),
+            sound_cues_enabled=bool(raw.sound_cues_enabled),
+            full_duplex_active=bool(raw.full_duplex_active),
+        )
+
+    def set_audio_control(
+        self,
+        *,
+        speaker_volume: Optional[float] = None,
+        speaker_muted: Optional[bool] = None,
+        mic_muted: Optional[bool] = None,
+        listening_mode: Optional[int] = None,
+        sound_cues_enabled: Optional[bool] = None,
+        default_speed: Optional[float] = None,
+        default_pitch: Optional[float] = None,
+    ) -> VoiceAudioControl:
+        patch = _CVoiceAudioControlPatch(
+            speaker_volume=float(speaker_volume) if speaker_volume is not None else 0.0,
+            default_speed=float(default_speed) if default_speed is not None else 1.0,
+            default_pitch=float(default_pitch) if default_pitch is not None else 0.0,
+            listening_mode=int(listening_mode) if listening_mode is not None else 0,
+            has_speaker_volume=1 if speaker_volume is not None else 0,
+            has_speaker_muted=1 if speaker_muted is not None else 0,
+            speaker_muted=1 if speaker_muted else 0,
+            has_mic_muted=1 if mic_muted is not None else 0,
+            mic_muted=1 if mic_muted else 0,
+            has_listening_mode=1 if listening_mode is not None else 0,
+            has_sound_cues_enabled=1 if sound_cues_enabled is not None else 0,
+            sound_cues_enabled=1 if sound_cues_enabled else 0,
+            has_default_speed=1 if default_speed is not None else 0,
+            has_default_pitch=1 if default_pitch is not None else 0,
+        )
+        raw = _CVoiceAudioControl()
+        _check(
+            _lib().doso_voice_set_audio_control(
+                self._robot, ctypes.byref(patch), ctypes.byref(raw)
+            )
+        )
+        return VoiceAudioControl(
+            speaker_volume=raw.speaker_volume,
+            default_speed=raw.default_speed,
+            default_pitch=raw.default_pitch,
+            listening_mode=raw.listening_mode,
+            speaker_muted=bool(raw.speaker_muted),
+            mic_muted=bool(raw.mic_muted),
+            sound_cues_enabled=bool(raw.sound_cues_enabled),
+            full_duplex_active=bool(raw.full_duplex_active),
+        )
+
+    def interrupt(
+        self,
+        reason: str = "operator_interrupt",
+        *,
+        stop_playback: bool = True,
+        cancel_generation: bool = True,
+    ) -> None:
+        _check(
+            _lib().doso_voice_interrupt(
+                self._robot,
+                reason.encode("utf-8"),
+                1 if stop_playback else 0,
+                1 if cancel_generation else 0,
+            )
+        )
 
     def playback_status(self, playback_id: str) -> VoicePlayback:
         buf = ctypes.create_string_buffer(4096)
@@ -1221,7 +1580,190 @@ class VoiceClient:
             thread_id=str(data.get("thread_id", "")),
             turn_id=str(data.get("turn_id", "")),
             latency_ms=float(data.get("latency_ms", 0.0)),
+            spoken=bool(data.get("spoken", False)),
+            playback_id=str(data.get("playback_id", "")),
         )
+
+    def submit_voice_turn(
+        self,
+        text: str,
+        *,
+        thread_id: Optional[str] = None,
+        speak_reply: bool = False,
+        risk_acknowledged: bool = False,
+    ) -> VoiceTurnReply:
+        buf = ctypes.create_string_buffer(8192)
+        tid = thread_id.encode("utf-8") if thread_id else None
+        _check(
+            _lib().doso_voice_submit_turn_json(
+                self._robot,
+                text.encode("utf-8"),
+                tid,
+                1 if speak_reply else 0,
+                1 if risk_acknowledged else 0,
+                buf,
+                len(buf),
+            )
+        )
+        data = json.loads(buf.value.decode("utf-8", errors="replace"))
+        return VoiceTurnReply(
+            handled=bool(data.get("handled", False)),
+            reason=str(data.get("reason", "")),
+            reply_text=str(data.get("reply_text", "")),
+            thread_id=str(data.get("thread_id", "")),
+        )
+
+    def history(
+        self, thread_id: Optional[str] = None, limit: int = 50
+    ) -> Tuple[VoiceHistoryMessage, ...]:
+        buf = ctypes.create_string_buffer(32768)
+        tid = thread_id.encode("utf-8") if thread_id else None
+        _check(_lib().doso_voice_history_json(self._robot, tid, int(limit), buf, len(buf)))
+        data = json.loads(buf.value.decode("utf-8", errors="replace"))
+        return tuple(
+            VoiceHistoryMessage(
+                role=str(m.get("role", "")),
+                text=str(m.get("text", "")),
+                thread_id=str(m.get("thread_id", "")),
+                turn_id=str(m.get("turn_id", "")),
+                channel=str(m.get("channel", "")),
+                timestamp_ms=int(m.get("timestamp_ms", 0)),
+            )
+            for m in data.get("messages", [])
+        )
+
+    def clear_thread(self, thread_id: Optional[str] = None) -> None:
+        tid = thread_id.encode("utf-8") if thread_id else None
+        _check(_lib().doso_voice_clear_thread(self._robot, tid))
+
+    def list_audio_devices(self) -> Tuple[VoiceAudioDevice, ...]:
+        buf = ctypes.create_string_buffer(8192)
+        _check(_lib().doso_voice_devices_json(self._robot, buf, len(buf)))
+        data = json.loads(buf.value.decode("utf-8", errors="replace"))
+        return tuple(
+            VoiceAudioDevice(
+                device_id=str(d.get("device_id", "")),
+                name=str(d.get("name", "")),
+                direction=str(d.get("direction", "")),
+                sample_rate_hz=int(d.get("sample_rate_hz", 0)),
+                channels=int(d.get("channels", 0)),
+                is_default=bool(d.get("is_default", False)),
+                active=bool(d.get("active", False)),
+            )
+            for d in data.get("devices", [])
+        )
+
+    def start_events(
+        self,
+        *,
+        include_partials: bool = True,
+        include_audio_levels: bool = False,
+        thread_id: Optional[str] = None,
+    ) -> "VoiceEventsStream":
+        tid = thread_id.encode("utf-8") if thread_id else None
+        handle = _lib().doso_voice_events_start(
+            self._robot,
+            1 if include_partials else 0,
+            1 if include_audio_levels else 0,
+            tid,
+        )
+        if not handle:
+            raise DosoError(_last_error())
+        return VoiceEventsStream(handle)
+
+    def open_audio_stream(
+        self,
+        mode: int = VoiceAudioStreamMode.INTERCOM_PLAY,
+        *,
+        codec: int = VoiceAudioCodec.PCM_S16LE,
+        sample_rate_hz: int = 16000,
+        channels: int = 1,
+        thread_id: Optional[str] = None,
+    ) -> "VoiceAudioSession":
+        tid = thread_id.encode("utf-8") if thread_id else None
+        handle = _lib().doso_voice_audio_open(
+            self._robot, int(mode), int(codec), int(sample_rate_hz), int(channels), tid
+        )
+        if not handle:
+            raise DosoError(_last_error())
+        return VoiceAudioSession(handle)
+
+
+class VoiceEventsStream:
+    def __init__(self, handle: int) -> None:
+        self._handle: Optional[int] = handle
+
+    def poll(self) -> Optional[dict]:
+        if self._handle is None:
+            return None
+        buf = ctypes.create_string_buffer(8192)
+        rc = _lib().doso_voice_events_poll_json(self._handle, buf, len(buf))
+        if rc == 1:
+            return json.loads(buf.value.decode("utf-8", errors="replace"))
+        return None
+
+    def latest_state(self) -> Optional[dict]:
+        if self._handle is None:
+            return None
+        buf = ctypes.create_string_buffer(4096)
+        rc = _lib().doso_voice_events_latest_state_json(self._handle, buf, len(buf))
+        if rc == 1:
+            return json.loads(buf.value.decode("utf-8", errors="replace"))
+        return None
+
+    def stop(self) -> None:
+        if self._handle is not None:
+            _lib().doso_voice_events_stop(self._handle)
+            self._handle = None
+
+    def __enter__(self) -> "VoiceEventsStream":
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.stop()
+
+    def __del__(self) -> None:
+        self.stop()
+
+
+class VoiceAudioSession:
+    def __init__(self, handle: int) -> None:
+        self._handle: Optional[int] = handle
+
+    def push(self, data: bytes) -> None:
+        if self._handle is None:
+            raise DosoError("voice audio session is closed")
+        buf = (ctypes.c_uint8 * len(data)).from_buffer_copy(data)
+        _check(_lib().doso_voice_audio_push(self._handle, buf, len(data)))
+
+    def finish_utterance(self) -> None:
+        if self._handle is None:
+            raise DosoError("voice audio session is closed")
+        _check(_lib().doso_voice_audio_finish_utterance(self._handle))
+
+    def poll(self, max_bytes: int = 65536) -> Optional[bytes]:
+        if self._handle is None:
+            return None
+        buf = (ctypes.c_uint8 * max_bytes)()
+        out_len = ctypes.c_size_t(0)
+        rc = _lib().doso_voice_audio_poll(self._handle, buf, max_bytes, ctypes.byref(out_len))
+        if rc == 1:
+            return bytes(buf[: out_len.value])
+        return None
+
+    def close(self) -> None:
+        if self._handle is not None:
+            _lib().doso_voice_audio_close(self._handle)
+            self._handle = None
+
+    def __enter__(self) -> "VoiceAudioSession":
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    def __del__(self) -> None:
+        self.close()
 
 
 class RobotClient:

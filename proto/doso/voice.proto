@@ -5,13 +5,37 @@ import "common.proto";
 import public "messages/voice.proto";
 
 service Voice {
+  // --- Runtime Status & Real-Time Subscriptions ---
   rpc Status(Empty) returns (VoiceSystemStatus);
-  rpc ListProfiles(Empty) returns (VoiceProfileList);
-  rpc SwitchProfile(VoiceSwitchProfileRequest) returns (Receipt);
+  rpc WatchState(Empty) returns (stream VoiceRuntimeState);
+  rpc WatchEvents(VoiceEventFilter) returns (stream VoiceEvent);
+
+  // --- Hardware Audio & Session Control ---
+  rpc GetAudioControl(Empty) returns (VoiceAudioControl);
+  rpc SetAudioControl(VoiceSetAudioControlRequest) returns (VoiceAudioControl);
+  rpc Interrupt(VoiceInterruptRequest) returns (VoiceInterruptReply);
+
+  // --- Verbatim Speech Playback & Synthesis ---
   rpc Speak(VoiceSpeakRequest) returns (VoicePlayback);
+  rpc Synthesize(VoiceSpeakRequest) returns (VoicePlayback);
   rpc PlaybackStatus(VoicePlaybackQuery) returns (VoicePlayback);
   rpc CancelPlayback(VoicePlaybackCancelRequest) returns (VoicePlayback);
+  rpc GetPlaybackAudio(VoicePlaybackQuery) returns (stream VoiceAudioChunk);
+
+  // --- Conversational Dialogue & Voice-Driven Runtime Control ---
+  rpc Chat(VoiceChatRequest) returns (VoiceChatReply);
+  rpc ChatStream(VoiceChatRequest) returns (stream VoiceChatChunk);
+  rpc SubmitVoiceTurn(VoiceTurnRequest) returns (VoiceTurnReply);
+  rpc ListHistory(VoiceHistoryRequest) returns (VoiceHistoryReply);
+  rpc ClearThread(VoiceClearThreadRequest) returns (Receipt);
+
+  // --- Real-Time Bidirectional Audio (Intercom / Mic Monitor / Remote Voice Input) ---
+  rpc AudioStream(stream VoiceAudioFrame) returns (stream VoiceAudioFrame);
+
+  // --- Voice Profiles, Runtime Components, Prompt & Devices ---
+  rpc ListProfiles(Empty) returns (VoiceProfileList);
+  rpc SwitchProfile(VoiceSwitchProfileRequest) returns (Receipt);
   rpc SwitchComponent(VoiceSwitchComponentRequest) returns (Receipt);
   rpc UpdatePrompt(VoiceUpdatePromptRequest) returns (Receipt);
-  rpc Chat(VoiceChatRequest) returns (VoiceChatReply);
+  rpc ListAudioDevices(Empty) returns (VoiceAudioDeviceList);
 }
